@@ -11,6 +11,7 @@ import {
   Bot,
   Bug,
   Columns2,
+  Copy,
   EllipsisVertical,
   FileText,
   LayoutGrid,
@@ -22,6 +23,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { copyChatLink } from "@/lib/copy-chat-link";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { Input } from "../ui/input";
@@ -594,6 +596,10 @@ export function InstanceHeader({
             Rename
           </Menu.Item>
         )}
+        <Menu.Item onClick={() => copyChatLink(instance.id)}>
+          <Copy size={13} strokeWidth={2} className="text-muted" />
+          Copy chat ID
+        </Menu.Item>
         {onOpenAside && (canStartAside || asideCount > 0) && (
           <Menu.Item onClick={onOpenAside}>
             <MessageCircleQuestion size={13} strokeWidth={2} className="text-muted" />

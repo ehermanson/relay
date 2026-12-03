@@ -9,6 +9,11 @@ const CHAT_LINK_PREFIX = "relay://chat/";
 /** A bare chat link inside prose. Ids are UUIDs, so stop at anything else. */
 const CHAT_LINK_RE = /relay:\/\/chat\/([A-Za-z0-9-]+)/g;
 
+/** The link agents and chat markdown use to refer to a chat. */
+export function chatLinkFor(chatId: string): string {
+  return CHAT_LINK_PREFIX + chatId;
+}
+
 /** The chat id a link points at, or null for any other href. */
 export function parseChatLinkHref(href: string): string | null {
   if (!href.startsWith(CHAT_LINK_PREFIX)) return null;

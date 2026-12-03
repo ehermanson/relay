@@ -8,11 +8,12 @@
  */
 
 import { useNavigate } from "@tanstack/react-router";
-import { Check, Columns2, GitMerge, Pencil, Pin, PinOff, Trash2, Undo2 } from "lucide-react";
+import { Check, Columns2, Copy, GitMerge, Pencil, Pin, PinOff, Trash2, Undo2 } from "lucide-react";
 import { Menu } from "@/components/ui/menu";
 import { useSidebarActions } from "@/context/sidebar-actions-context";
 import { useSidebarLayout } from "@/hooks/use-global-settings";
 import { isChatDone } from "@/lib/utils";
+import { copyChatLink } from "@/lib/copy-chat-link";
 import { ChatWorkstreamSubmenu } from "@/components/workstreams/chat-workstream-submenu";
 import type { InstanceInfo } from "@shared/types";
 
@@ -71,6 +72,10 @@ export function ChatActionsMenuContent({
       <Menu.Item onClick={stop(onRename)}>
         <Pencil size={13} strokeWidth={2} className="text-muted" />
         Rename
+      </Menu.Item>
+      <Menu.Item onClick={stop(() => copyChatLink(instance.id))}>
+        <Copy size={13} strokeWidth={2} className="text-muted" />
+        Copy chat ID
       </Menu.Item>
       {canMerge && (
         <Menu.Item onClick={stop(() => actions.mergeInstance(instance.id))}>
