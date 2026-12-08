@@ -22,6 +22,8 @@ import {
   type SlashMenuItem,
 } from "./shared";
 import { searchProviderSkills, searchProviderSlashCommands } from "./command-search";
+import { relayArtifactLink } from "@shared/artifacts";
+import { useChatArtifacts } from "@/hooks/use-artifacts";
 
 interface ModelOption {
   value: string | null;
@@ -138,6 +140,28 @@ export function useComposerMenus({
   const mentionLoadingRef = useRef(false);
   const [mentionLoading, setMentionLoading] = useState(false);
 
+  // Artifacts in the chat's scope (its family's and its Workstream's).
+  const { data: scopedArtifacts } = useChatArtifacts(instanceId);
+  const buildArtifactEntries = (query: string): MentionEntry[] => {
+    const q = query.toLowerCase();
+    return (scopedArtifacts ?? [])
+      .filter(
+        (a) =>
+          q === "" ||
+          "artifact".startsWith(q) ||
+          a.title.toLowerCase().includes(q) ||
+          (a.description ?? "").toLowerCase().includes(q),
+      )
+      .slice(0, 6)
+      .map((a) => ({
+        kind: "artifact" as const,
+        artifactId: a.id,
+        title: a.title,
+        artifactKind: a.kind,
+        ...(a.description ? { description: a.description } : {}),
+      }));
+  };
+
   // Build task entries from in-memory data (synchronous — no fetch needed)
   const buildTaskEntries = (query: string): MentionEntry[] => {
     const q = query.toLowerCase();
@@ -172,8 +196,11 @@ export function useComposerMenus({
       return;
     }
 
-    // Show task results immediately (they're already in memory)
-    const taskEntries = buildTaskEntries(mentionTrigger.query);
+    // Show artifact and task results immediately (they're already in memory)
+    const taskEntries = [
+      ...buildArtifactEntries(mentionTrigger.query),
+      ...buildTaskEntries(mentionTrigger.query),
+    ];
     if (taskEntries.length > 0) {
       setMentionEntries(taskEntries);
       setSelectedMentionKey((prev) => {
@@ -192,7 +219,12 @@ export function useComposerMenus({
       if (cancelled) return;
 
       const freshTaskEntries = buildTaskEntries(mentionTrigger.query);
-      const merged: MentionEntry[] = [...result.entries, ...freshTaskEntries];
+      // Menu order: artifacts, files, tasks (keyboard order follows it).
+      const merged: MentionEntry[] = [
+        ...buildArtifactEntries(mentionTrigger.query),
+        ...result.entries,
+        ...freshTaskEntries,
+      ];
       setMentionEntries(merged);
       mentionLoadingRef.current = false;
       setMentionLoading(false);
@@ -221,6 +253,7 @@ export function useComposerMenus({
   }, [
     instanceId,
     tasks,
+    scopedArtifacts,
     mentionTrigger?.query,
     mentionTrigger?.rangeEnd,
     mentionTrigger?.rangeStart,
@@ -235,6 +268,9 @@ export function useComposerMenus({
     if (entry.kind === "task") {
       const encodedTitle = encodeURIComponent(entry.title);
       replacement = `@task:${entry.taskId}:${encodedTitle} `;
+    } else if (entry.kind === "artifact") {
+      // The literal link: the agent reads it with artifact_read; chat renders a chip.
+      replacement = `${relayArtifactLink(entry.artifactId)} `;
     } else {
       replacement = `@${entry.path} `;
     }

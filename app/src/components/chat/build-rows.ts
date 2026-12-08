@@ -206,6 +206,14 @@ export function buildRows(items: ChatItem[]): RenderRow[] {
             timestamp: item.timestamp,
           });
           break;
+        case "artifact":
+          rows.push({
+            id: `artifact-${item.artifact.artifactId}-${item.artifact.version}`,
+            kind: "artifact",
+            artifact: item.artifact,
+            timestamp: item.timestamp,
+          });
+          break;
         case "ui-render":
           rows.push({
             id: `ui-render-${item.view.id}`,
@@ -270,6 +278,8 @@ export function estimateRowHeight(row: RenderRow, containerWidth?: number): numb
       return (getHtmlRenderHeight(row.render.id) ?? row.render.height) + 40;
     case "ui-render":
       return estimateUiViewHeight(row.view.root) + 40;
+    case "artifact":
+      return 64;
     case "thinking-block":
       return Math.min(420, 60 + Math.ceil(row.text.length / 80) * 16);
     case "agent-card":

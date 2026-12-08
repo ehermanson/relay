@@ -421,6 +421,10 @@ export function createWebSocketServer(
     });
   });
 
+  instanceManager.on("artifacts:changed", (artifactId: string) => {
+    broadcast({ type: "artifacts_changed", artifactId });
+  });
+
   instanceManager.on("tasks:changed", (projectId: string) => {
     broadcast({ type: "tasks_changed", projectId });
   });

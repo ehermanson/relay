@@ -51,6 +51,10 @@ export type InstanceViewContextValue = {
     selectedAsideId: string | null;
     canStartAside: boolean;
     hasAsideContent: boolean;
+    /** Artifacts in this chat's scope (its family's and its Workstream's). */
+    artifactsCount: number;
+    /** The Artifacts tab has something to show (artifacts, or one open in the viewer). */
+    hasArtifactsContent: boolean;
     planChild?: InstanceInfo;
     items: ChatItem[];
     /**

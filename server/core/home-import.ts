@@ -18,7 +18,8 @@ export interface HomeImportResult {
  *
  * The target is backed up first. Nothing already in it is overwritten (see
  * `SessionDB.importFromDatabase`). Pages agents rendered into the imported
- * chats are files next to the database, so they are copied too.
+ * chats, and their artifacts, are files next to the database, so they are
+ * copied too.
  */
 export function importRelayHome(options: {
   fromDbPath: string;
@@ -44,6 +45,21 @@ export function importRelayHome(options: {
         logger.warn(
           `[HomeImport] Could not copy rendered pages of ${id}: ${(error as Error).message}`,
         );
+      }
+    }
+    const fromArtifacts = join(dirname(fromDbPath), "artifacts");
+    const toArtifacts = join(dirname(toDbPath), "artifacts");
+    for (const id of merged.artifactIds) {
+      const source = join(fromArtifacts, id);
+      if (!existsSync(source)) continue;
+      try {
+        cpSync(source, join(toArtifacts, id), {
+          recursive: true,
+          force: false,
+          errorOnExist: false,
+        });
+      } catch (error) {
+        logger.warn(`[HomeImport] Could not copy artifact ${id}: ${(error as Error).message}`);
       }
     }
     logger.info(`[HomeImport] Imported ${merged.projects} project(s) and ${merged.chats} chat(s)`);

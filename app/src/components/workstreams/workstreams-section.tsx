@@ -20,10 +20,12 @@ import {
   Trash2,
   Undo2,
 } from "lucide-react";
+import { Link, useParams } from "@tanstack/react-router";
 import { Collapsible } from "@/components/ui/collapsible";
 import { Menu } from "@/components/ui/menu";
 import { Tooltip } from "@/components/ui/tooltip";
 import { InboxItem } from "@/components/layout/inbox-item";
+import { WorkstreamArtifacts } from "@/components/workstreams/workstream-artifacts";
 import { NewChatMenu } from "@/components/layout/new-chat-menu";
 import { useSidebarActions } from "@/context/sidebar-actions-context";
 import { useWorkstreamActions, useWorkstreams } from "@/hooks/use-workstreams";
@@ -40,7 +42,17 @@ import type { Workstream } from "@shared/types";
 const SECTION_LABEL_CLASS =
   "flex min-w-0 flex-1 items-center gap-1 text-[0.625rem] font-semibold uppercase tracking-wider text-muted/60 transition-colors hover:text-muted";
 
-function FolderMenu({ workstream }: { workstream: Workstream }) {
+/** A Workstream's actions (rename, folder, done, delete): sidebar folders and its page. */
+export function WorkstreamActionsMenu({
+  workstream,
+  triggerClassName,
+  icon = <MoreVertical size={15} />,
+}: {
+  workstream: Workstream;
+  /** Replaces the sidebar's hover-revealed trigger styling. */
+  triggerClassName?: string;
+  icon?: React.ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const openDialog = useWorkstreamUiStore((s) => s.openDialog);
   const { update, setFolder } = useWorkstreamActions();
@@ -51,11 +63,14 @@ function FolderMenu({ workstream }: { workstream: Workstream }) {
       <Menu.Trigger
         aria-label={`${workstream.name} actions`}
         onClick={(event: React.MouseEvent) => event.stopPropagation()}
-        className={`sidebar-menu-trigger flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted/60 transition-opacity duration-150 hover:text-text ${
-          open ? "opacity-100" : "opacity-0 group-hover/workstream:opacity-100"
-        }`}
+        className={
+          triggerClassName ??
+          `sidebar-menu-trigger flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted/60 transition-opacity duration-150 hover:text-text ${
+            open ? "opacity-100" : "opacity-0 group-hover/workstream:opacity-100"
+          }`
+        }
       >
-        <MoreVertical size={15} />
+        {icon}
       </Menu.Trigger>
       <Menu.Content align="end">
         <Menu.Item onClick={() => openDialog({ kind: "rename", workstream })}>
@@ -184,6 +199,8 @@ function Folder({
   const ref = useRef<HTMLDivElement>(null);
   const accent = getWorkstreamAccent(workstream);
   const total = folder.active.length + folder.done.length;
+  const { workstreamId: pageId } = useParams({ strict: false }) as { workstreamId?: string };
+  const onPage = pageId === workstream.id;
   // A collapsed folder still says where the open chat is.
   const holdsCurrent =
     !open &&
@@ -210,13 +227,26 @@ function Folder({
       <Collapsible.Root open={open} onOpenChange={(next) => setExpanded(workstream.id, next)}>
         <div
           className={`group/workstream flex items-center rounded-lg pr-1 transition-colors hover:bg-surface-hover ${
-            holdsCurrent ? "bg-accent-dim/60" : ""
+            onPage ? "bg-accent-dim" : holdsCurrent ? "bg-accent-dim/60" : ""
           }`}
         >
-          <Collapsible.Trigger className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 pl-2.5 text-left">
-            <span className="flex h-4 w-3 shrink-0 items-center justify-center text-muted/60">
+          {/* The chevron opens the folder here; the name opens the Workstream's page. */}
+          <Collapsible.Trigger
+            aria-label={open ? `Collapse ${workstream.name}` : `Expand ${workstream.name}`}
+            className="flex shrink-0 items-center self-stretch py-1.5 pl-2.5 pr-1 text-muted/60 transition-colors hover:text-text max-[768px]:min-w-10 max-[768px]:justify-center"
+          >
+            <span className="flex h-4 w-3 items-center justify-center">
               {open ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
             </span>
+          </Collapsible.Trigger>
+          <Link
+            to="/workstreams/$workstreamId"
+            params={{ workstreamId: workstream.id }}
+            title={`Open ${workstream.name}`}
+            className={`flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left ${
+              onPage ? "rounded-md" : ""
+            }`}
+          >
             <span className={`h-2 w-2 shrink-0 rounded-[3px] ${accent.dot}`} />
             <span className="flex min-w-0 flex-1 items-center gap-1.5">
               <span className="min-w-0 truncate text-[0.75rem] font-medium text-text">
@@ -244,7 +274,7 @@ function Folder({
               </Tooltip>
             )}
             <span className="shrink-0 text-[0.625rem] tabular-nums text-muted/50">{total}</span>
-          </Collapsible.Trigger>
+          </Link>
           {projectOptions.length > 0 && (
             <NewChatMenu
               projectOptions={projectOptions}
@@ -260,7 +290,7 @@ function Folder({
               triggerClassName="sidebar-menu-trigger flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted/60 opacity-0 transition-opacity duration-150 hover:text-text group-hover/workstream:opacity-100 data-[popup-open]:opacity-100"
             />
           )}
-          <FolderMenu workstream={workstream} />
+          <WorkstreamActionsMenu workstream={workstream} />
         </div>
         <Collapsible.Content>
           {/* The rail ties the rows to their folder, in the folder's colour. */}
@@ -270,6 +300,7 @@ function Folder({
               className={`absolute bottom-1 left-0 top-1 w-px rounded-full opacity-40 ${accent.dot}`}
             />
             <FolderRows folder={folder} currentChatId={currentChatId} />
+            <WorkstreamArtifacts workstreamId={workstream.id} />
           </div>
         </Collapsible.Content>
       </Collapsible.Root>
@@ -298,11 +329,15 @@ function DoneWorkstreams({ workstreams }: { workstreams: Workstream[] }) {
               <span
                 className={`h-2 w-2 shrink-0 rounded-[3px] ${getWorkstreamAccent(workstream).dot}`}
               />
-              <span className="min-w-0 flex-1 truncate text-[0.75rem] text-muted">
+              <Link
+                to="/workstreams/$workstreamId"
+                params={{ workstreamId: workstream.id }}
+                className="min-w-0 flex-1 truncate text-[0.75rem] text-muted hover:text-text"
+              >
                 {workstream.name}
-              </span>
+              </Link>
             </span>
-            <FolderMenu workstream={workstream} />
+            <WorkstreamActionsMenu workstream={workstream} />
           </div>
         ))}
       </Collapsible.Content>

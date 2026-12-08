@@ -1266,6 +1266,8 @@ export type SystemEventType =
   /** A page an agent showed with `html_render`; payload is an `HtmlRenderReference`. */
   | "html_render"
   | "ui_render"
+  /** An artifact version a chat wrote; payload is an `ArtifactEventReference`. */
+  | "artifact"
   /** Full-disk or storage-quota error prevented saving the transcript or ~/.claude.json. */
   | "session_writes_lost"
   /** SDK `system/informational` notice (notice/suggestion/warning levels). */
@@ -1528,6 +1530,12 @@ export interface TasksChangedMessage {
   projectId: string;
 }
 
+/** An artifact was written or moved; refetch artifact queries. */
+export interface ArtifactsChangedMessage {
+  type: "artifacts_changed";
+  artifactId: string;
+}
+
 // ── Terminal server messages ──────────────────────────────────────────
 
 export interface TerminalCreatedMessage {
@@ -1755,6 +1763,7 @@ export type ServerMessage =
   | ScanCompleteMessage
   | ProjectsChangedMessage
   | TasksChangedMessage
+  | ArtifactsChangedMessage
   | TerminalCreatedMessage
   | TerminalOutputMessage
   | TerminalExitMessage

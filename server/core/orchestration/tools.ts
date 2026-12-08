@@ -30,6 +30,25 @@ import {
   type HtmlRenderReference,
 } from "#core/html-render.js";
 import {
+  ARTIFACT_LIST_TOOL_DESCRIPTION,
+  ARTIFACT_MAX_DESCRIPTION_LENGTH,
+  ARTIFACT_MAX_NOTE_LENGTH,
+  ARTIFACT_MAX_TITLE_LENGTH,
+  ARTIFACT_READ_TOOL_DESCRIPTION,
+  ARTIFACT_WRITE_TOOL_DESCRIPTION,
+  isArtifactKind,
+  parseArtifactReference,
+  relayArtifactLink,
+  type ArtifactRef,
+  type ArtifactSummary,
+} from "#core/artifacts.js";
+import type {
+  ArtifactListScope,
+  ArtifactReadResult,
+  ArtifactWriteInput,
+  ArtifactWriteResult,
+} from "#core/artifact-service.js";
+import {
   isUiViewId,
   UI_RENDER_MAX_TITLE_LENGTH,
   UI_RENDER_TOOL_DESCRIPTION,
@@ -131,6 +150,24 @@ export interface OrchestrationHost {
     callerId: string,
     view: { id?: string; title: string; root: UiNode },
   ): { id: string; updated: boolean };
+  /**
+   * Create an artifact or add a version, and show the write in the caller's
+   * chat. Throws `McpToolError` for refusals (scope, conflict, bad input).
+   */
+  writeArtifact(callerId: string, input: ArtifactWriteInput): Promise<ArtifactWriteResult>;
+  /** Read an artifact in the caller's account. Throws `artifact_not_found` otherwise. */
+  readArtifact(
+    callerId: string,
+    ref: ArtifactRef,
+    options: { version?: number; cursor?: string },
+  ): ArtifactReadResult;
+  /** An artifact's description, when it exists in `accountId`. */
+  describeArtifact?(artifactId: string, accountId: string): string | undefined;
+  /** Artifacts the caller works with, newest first, plus its Workstream's name. */
+  listArtifacts(
+    callerId: string,
+    scope: ArtifactListScope,
+  ): { artifacts: ArtifactSummary[]; workstream?: { id: string; name: string } };
 }
 
 /**
@@ -300,6 +337,7 @@ const chatRead: Tool = {
           view: (viewArg as ChatViewMode | undefined) ?? "messages",
           after,
           limit,
+          describeArtifact: (artifactId) => ctx.host.describeArtifact?.(artifactId, accountId),
         }),
       };
     } catch (error) {
@@ -723,6 +761,224 @@ const uiRender: Tool = {
   },
 };
 
+const ARTIFACT_LIST_DEFAULT_LIMIT = 30;
+const ARTIFACT_LIST_MAX_LIMIT = 100;
+const ARTIFACT_LIST_SCOPES: ArtifactListScope[] = ["default", "chat", "workstream"];
+
+function requireArtifactRef(args: Record<string, unknown>, key: string): ArtifactRef {
+  const raw = optionalString(args, key);
+  if (!raw) throw new McpToolError("invalid_request", `${key} is required.`);
+  const ref = parseArtifactReference(raw);
+  if (!ref) {
+    throw new McpToolError("invalid_request", `${key} must be a relay://artifact/<id> link.`);
+  }
+  return ref;
+}
+
+function optionalPositiveInt(args: Record<string, unknown>, key: string): number | undefined {
+  const value = args[key];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+    throw new McpToolError("invalid_request", `${key} must be a positive integer.`);
+  }
+  return value;
+}
+
+/** An artifact as tools return it: links, not ids, and ISO times. */
+function summarizeArtifact(artifact: ArtifactSummary) {
+  return {
+    link: relayArtifactLink(artifact.id),
+    title: artifact.title,
+    kind: artifact.kind,
+    ...(artifact.description ? { description: artifact.description } : {}),
+    version: artifact.latestVersion,
+    scope: artifact.workstreamId ? "workstream" : "chat",
+    updatedAt: new Date(artifact.updatedAt).toISOString(),
+    ...(artifact.updatedBy ? { updatedBy: relayChatLink(artifact.updatedBy) } : {}),
+  };
+}
+
+const artifactWrite: Tool = {
+  name: "artifact_write",
+  description: ARTIFACT_WRITE_TOOL_DESCRIPTION,
+  inputSchema: {
+    type: "object",
+    properties: {
+      artifact: {
+        type: "string",
+        description: "relay://artifact/<id> to add a version to. Omit to create an artifact.",
+      },
+      title: {
+        type: "string",
+        maxLength: ARTIFACT_MAX_TITLE_LENGTH,
+        description: "Required when creating; omit to keep the current title.",
+      },
+      kind: {
+        type: "string",
+        enum: ["html", "markdown"],
+        description: "Required when creating, unless path ends in .html or .md.",
+      },
+      description: {
+        type: "string",
+        maxLength: ARTIFACT_MAX_DESCRIPTION_LENGTH,
+        description: "One line: what this is for. Shown in lists.",
+      },
+      path: {
+        type: "string",
+        description: "Absolute path of a file to publish (snapshot). Preferred over content.",
+      },
+      content: { type: "string", description: "The full source, inline." },
+      note: {
+        type: "string",
+        maxLength: ARTIFACT_MAX_NOTE_LENGTH,
+        description: "What changed in this version.",
+      },
+      baseVersion: {
+        type: "integer",
+        minimum: 1,
+        description: "The version your change is based on; a newer one refuses the write.",
+      },
+    },
+    additionalProperties: false,
+  },
+  annotations: {
+    title: "Write artifact",
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
+  async handler(args, ctx) {
+    requireCaller(ctx);
+    const artifact = args.artifact === undefined ? undefined : requireArtifactRef(args, "artifact");
+    if (artifact?.version !== undefined) {
+      throw new McpToolError(
+        "invalid_request",
+        "Pass the artifact link without @version; use baseVersion to guard against newer writes.",
+      );
+    }
+    const kind = args.kind;
+    if (kind !== undefined && !isArtifactKind(kind)) {
+      throw new McpToolError("invalid_request", "kind must be 'html' or 'markdown'.");
+    }
+    const content = args.content;
+    if (content !== undefined && typeof content !== "string") {
+      throw new McpToolError("invalid_request", "content must be a string.");
+    }
+    const description = args.description;
+    if (description !== undefined && typeof description !== "string") {
+      throw new McpToolError("invalid_request", "description must be a string.");
+    }
+    const input: ArtifactWriteInput = {
+      ...(artifact ? { artifact } : {}),
+      ...(optionalString(args, "title") ? { title: optionalString(args, "title") } : {}),
+      ...(kind ? { kind } : {}),
+      ...(typeof description === "string" ? { description: description.trim() } : {}),
+      ...(typeof content === "string" ? { content } : {}),
+      ...(optionalString(args, "path") ? { path: optionalString(args, "path") } : {}),
+      ...(optionalString(args, "note") ? { note: optionalString(args, "note") } : {}),
+      ...(optionalPositiveInt(args, "baseVersion") !== undefined
+        ? { baseVersion: optionalPositiveInt(args, "baseVersion") }
+        : {}),
+    };
+    const result = await ctx.host.writeArtifact(ctx.callerId, input);
+    return {
+      artifact: relayArtifactLink(result.artifact.id),
+      version: result.version,
+      link: relayArtifactLink(result.artifact.id, result.version),
+      title: result.artifact.title,
+      created: result.created,
+      next: `Shown to the user as a card in this chat. Cite ${relayArtifactLink(result.artifact.id)} when you refer to it; don't restate its content.`,
+    };
+  },
+};
+
+const artifactRead: Tool = {
+  name: "artifact_read",
+  description: ARTIFACT_READ_TOOL_DESCRIPTION,
+  inputSchema: {
+    type: "object",
+    properties: {
+      artifact: { type: "string", description: "relay://artifact/<id> (or <id>@<n>)." },
+      version: { type: "integer", minimum: 1, description: "A version; default the latest." },
+      cursor: { type: "string", description: "A next from a previous artifact_read." },
+    },
+    required: ["artifact"],
+    additionalProperties: false,
+  },
+  annotations: { title: "Read artifact", readOnlyHint: true, openWorldHint: false },
+  handler(args, ctx) {
+    requireCaller(ctx);
+    const ref = requireArtifactRef(args, "artifact");
+    const version = optionalPositiveInt(args, "version");
+    const cursor = optionalString(args, "cursor");
+    const result = ctx.host.readArtifact(ctx.callerId, ref, {
+      ...(version !== undefined ? { version } : {}),
+      ...(cursor !== undefined ? { cursor } : {}),
+    });
+    const { artifact } = result;
+    return {
+      link: relayArtifactLink(artifact.id),
+      title: artifact.title,
+      kind: artifact.kind,
+      ...(artifact.description ? { description: artifact.description } : {}),
+      scope: artifact.workstreamId ? "workstream" : "chat",
+      version: result.version.n,
+      latestVersion: artifact.latestVersion,
+      versions: result.versions.slice(-30).map((entry) => ({
+        n: entry.n,
+        at: new Date(entry.createdAt).toISOString(),
+        by: relayChatLink(entry.instanceId),
+        ...(entry.provider ? { provider: entry.provider } : {}),
+        ...(entry.model ? { model: entry.model } : {}),
+        ...(entry.note ? { note: entry.note } : {}),
+      })),
+      ...(result.versions.length > 30 ? { olderVersions: result.versions.length - 30 } : {}),
+      content: result.content,
+      ...(result.offset > 0 ? { offset: result.offset } : {}),
+      totalChars: result.totalChars,
+      ...(result.next ? { next: result.next } : {}),
+    };
+  },
+};
+
+const artifactList: Tool = {
+  name: "artifact_list",
+  description: ARTIFACT_LIST_TOOL_DESCRIPTION,
+  inputSchema: {
+    type: "object",
+    properties: {
+      scope: { type: "string", enum: ARTIFACT_LIST_SCOPES },
+      query: { type: "string", description: "Case-insensitive title/description filter." },
+      limit: { type: "integer", minimum: 1, maximum: ARTIFACT_LIST_MAX_LIMIT },
+    },
+    additionalProperties: false,
+  },
+  annotations: { title: "List artifacts", readOnlyHint: true, openWorldHint: false },
+  handler(args, ctx) {
+    requireCaller(ctx);
+    const scope = (optionalString(args, "scope") ?? "default") as ArtifactListScope;
+    if (!ARTIFACT_LIST_SCOPES.includes(scope)) {
+      throw new McpToolError("invalid_request", "scope must be 'default', 'chat' or 'workstream'.");
+    }
+    const query = optionalString(args, "query")?.toLowerCase();
+    const limit = clampInt(args.limit, 1, ARTIFACT_LIST_MAX_LIMIT, ARTIFACT_LIST_DEFAULT_LIMIT);
+    const { artifacts, workstream } = ctx.host.listArtifacts(ctx.callerId, scope);
+    const matching = query
+      ? artifacts.filter((artifact) =>
+          `${artifact.title}\n${artifact.description ?? ""}`.toLowerCase().includes(query),
+        )
+      : artifacts;
+    return {
+      scope,
+      ...(workstream ? { workstream: workstream.name } : {}),
+      total: matching.length,
+      artifacts: matching.slice(0, limit).map(summarizeArtifact),
+      ...(matching.length > limit ? { hasMore: true } : {}),
+    };
+  },
+};
+
 export const RELAY_ORCHESTRATION_TOOLS: ReadonlyArray<Tool> = [
   relayCapabilities,
   delegateTask,
@@ -734,6 +990,9 @@ export const RELAY_ORCHESTRATION_TOOLS: ReadonlyArray<Tool> = [
   chatWait,
   htmlRender,
   uiRender,
+  artifactWrite,
+  artifactRead,
+  artifactList,
 ];
 
 /** Inline result size for tool replies other than `task_status`. */

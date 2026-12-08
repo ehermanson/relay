@@ -23,6 +23,8 @@ export function InstanceViewHeader() {
       asideCount={shared.attachedAsides.length}
       canStartAside={shared.canStartAside}
       onOpenAside={actions.openAside}
+      artifactsCount={shared.artifactsCount}
+      hasArtifactsContent={shared.hasArtifactsContent}
       hasStats={shared.hasStats}
       sidecarContentCount={shared.sidecarContentCount}
       loadingSidecarActions={shared.isLoadingSession}

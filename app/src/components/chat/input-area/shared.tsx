@@ -1,3 +1,4 @@
+import type { ArtifactKind } from "@shared/artifacts";
 import { videoContentType } from "@shared/video-attachments";
 import type { ProviderModelOption } from "@shared/types";
 
@@ -39,6 +40,14 @@ export interface SlashMenuItem {
 
 export type MentionEntry =
   | { kind: "file" | "directory"; path: string }
+  /** An artifact in the chat's scope; inserted as its `relay://artifact/<id>` link. */
+  | {
+      kind: "artifact";
+      artifactId: string;
+      title: string;
+      artifactKind: ArtifactKind;
+      description?: string;
+    }
   | {
       kind: "task";
       taskId: string;
@@ -49,7 +58,9 @@ export type MentionEntry =
     };
 
 export function mentionEntryKey(entry: MentionEntry): string {
-  return entry.kind === "task" ? `task:${entry.taskId}` : entry.path;
+  if (entry.kind === "task") return `task:${entry.taskId}`;
+  if (entry.kind === "artifact") return `artifact:${entry.artifactId}`;
+  return entry.path;
 }
 
 /**

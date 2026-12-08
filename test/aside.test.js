@@ -340,6 +340,29 @@ describe("aside provider sessions", () => {
     }
   });
 
+  it("Claude: every Relay session disallows Claude Code's own artifact tools", async () => {
+    const captured = [];
+    const driver = getProviderDriver("claude");
+    const session = driver.createSession(
+      {
+        workingDirectory: "/tmp/project",
+        logger: noopLogger,
+        providerDirs: { claude: "/tmp/.claude", codex: "/tmp/.codex" },
+        defaultRuntimeMode: "approval-required",
+      },
+      {},
+      { providerDirs: {}, logger: noopLogger, sdkQueryFn: stubSdkQuery(captured) },
+    );
+    try {
+      for (const tool of ["Artifact", "ArtifactComments", "ArtifactData", "ArtifactCheck"]) {
+        assert.ok(captured[0].disallowedTools.includes(tool), tool);
+      }
+      assert.ok(!captured[0].disallowedTools.includes("Edit"), "writes stay allowed");
+    } finally {
+      session.close();
+    }
+  });
+
   it("Codex: thread/fork with lastTurnId and a read-only sandbox", async () => {
     const children = [];
     const session = new CodexAppServerSession({

@@ -1291,6 +1291,29 @@ describe("html_render pages", () => {
   });
 });
 
+describe("artifact writes", () => {
+  const artifact = {
+    artifactId: "0f3a2c1e-1111-4222-8333-444455556666",
+    version: 2,
+    title: "Plan",
+    kind: "markdown",
+    note: "tidy",
+  };
+
+  it("replays each write as a card and drops malformed ones", () => {
+    const items = replayHistoryToItems([
+      { timestamp: 1, message: { type: "output", text: "Updated.", isWaiting: false } },
+      { timestamp: 2, message: { type: "system_event", event: "artifact", payload: artifact } },
+      {
+        timestamp: 3,
+        message: { type: "system_event", event: "artifact", payload: { artifactId: "x" } },
+      },
+    ] as HistoryEntry[]);
+    expect(items.map((item) => item.kind)).toEqual(["assistant", "artifact"]);
+    expect(items[1]).toMatchObject({ kind: "artifact", artifact });
+  });
+});
+
 describe("informational notices", () => {
   const notice = (content: string, toolUseId?: string): HistoryEntry => ({
     timestamp: 1,

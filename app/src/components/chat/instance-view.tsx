@@ -18,6 +18,8 @@ import { useDismissedBranchChanges } from "@/hooks/use-dismissed-branch-changes"
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useResizablePanel } from "@/hooks/use-resizable-panel";
 import { useSidecarPanels, useSidecarStore } from "@/stores/sidecar-store";
+import { resetArtifactViewerFor, useArtifactViewerStore } from "@/stores/artifact-viewer-store";
+import { useChatArtifacts } from "@/hooks/use-artifacts";
 import { useUnreadStore } from "@/stores/unread-store";
 import { useTerminalStore } from "@/stores/terminal-store";
 import { useTerminalMessages } from "@/hooks/use-terminal-messages";
@@ -217,6 +219,8 @@ export function InstanceView({
     setSelectedReviewInstanceId(null);
     setAsideSelection(undefined);
     setPendingAsideId(null);
+    // The artifact viewer is global; a different chat starts at its list.
+    resetArtifactViewerFor(id);
   }, [id]);
 
   useEffect(() => {
@@ -652,6 +656,13 @@ export function InstanceView({
   const hasAsideContent = !compact && attachedAsides.length > 0;
   canStartAsideRef.current = canStartAside;
   const hasAgentsContent = Object.keys(agents).length > 0;
+  const { data: chatArtifacts } = useChatArtifacts(compact ? undefined : (id ?? undefined));
+  const artifactsCount = chatArtifacts?.length ?? 0;
+  const artifactSelection = useArtifactViewerStore((s) => s.selection);
+  const rememberedTab = useSidecarStore((s) => s.chatTab);
+  // An artifact opened from a chip shows even when none is in this chat's scope.
+  const hasArtifactsContent =
+    !compact && (artifactsCount > 0 || (!!artifactSelection && rememberedTab === "artifacts"));
   const branchChangeKey =
     resolvedInstance?.branchChanged && resolvedInstance.id
       ? `${resolvedInstance.id}:${resolvedInstance.branchChanged.originalBranch}->${resolvedInstance.branchChanged.currentBranch}`
@@ -678,6 +689,7 @@ export function InstanceView({
     hasReviewContent,
     hasAsideContent,
     canStartAside,
+    hasArtifactsContent,
     hasStats,
     contentLoading: connectionId > 0 && !hasLoadedHistory,
   });
@@ -882,6 +894,8 @@ export function InstanceView({
       selectedAsideId,
       canStartAside,
       hasAsideContent,
+      artifactsCount,
+      hasArtifactsContent,
       planChild,
       items,
       agents,

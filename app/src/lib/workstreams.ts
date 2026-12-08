@@ -9,7 +9,10 @@
 
 import { capInboxEntries, type InboxEntry } from "@/lib/inbox";
 import { homeActivity } from "@/lib/mobile-home";
+import { compareChatListOrder } from "@/lib/utils";
+import type { ArtifactSummary } from "@shared/artifacts";
 import type { Workstream } from "@shared/types";
+import type { WorkstreamDocument, WorkstreamFolderEntry } from "@shared/workstream-documents";
 
 /** Active chats a folder shows before "Show all". */
 export const WORKSTREAM_FOLDER_LIMIT = 8;
@@ -120,4 +123,89 @@ export function excludeFolderedEntries(
     workstreams.filter((workstream) => workstream.status !== "done").map((w) => w.id),
   );
   return entries.filter((entry) => !foldered.has(members[entry.instance.id] ?? ""));
+}
+
+// ── Workstream page ─────────────────────────────────────────────────
+
+export interface WorkstreamPageChats {
+  /** Not done, `compareChatListOrder` (pinned first, then last message). */
+  active: InboxEntry[];
+  /** Done, newest first. */
+  done: InboxEntry[];
+  /** Active chats waiting on the user (the inbox attention rule). */
+  attention: number;
+  /** Active chats working, excluding those waiting on the user. */
+  running: number;
+}
+
+/** A Workstream's chats for its page. `entries` are every chat, in any order. */
+export function buildWorkstreamPageChats(
+  workstreamId: string,
+  members: Readonly<Record<string, string>>,
+  entries: readonly InboxEntry[],
+): WorkstreamPageChats {
+  const mine = entries.filter((entry) => members[entry.instance.id] === workstreamId);
+  const active = mine
+    .filter((entry) => !entry.done)
+    .sort((a, b) => compareChatListOrder(a.instance, b.instance) || a.id.localeCompare(b.id));
+  const done = mine
+    .filter((entry) => entry.done)
+    .sort((a, b) => b.recencyAt - a.recencyAt || a.id.localeCompare(b.id));
+  const { attention, running } = homeActivity(active.map((entry) => entry.instance));
+  return { active, done, attention, running };
+}
+
+/** One card on the page: a Relay-stored artifact or a file in the folder. */
+export type WorkstreamPageDocument =
+  | { source: "artifact"; key: string; updatedAt: number; artifact: ArtifactSummary }
+  | { source: "folder"; key: string; updatedAt: number; document: WorkstreamDocument };
+
+/** Artifacts and folder documents in one list, newest first. */
+export function mergeWorkstreamDocuments(
+  artifacts: readonly ArtifactSummary[],
+  documents: readonly WorkstreamDocument[],
+): WorkstreamPageDocument[] {
+  const items: WorkstreamPageDocument[] = [
+    ...artifacts.map(
+      (artifact): WorkstreamPageDocument => ({
+        source: "artifact",
+        key: `artifact:${artifact.id}`,
+        updatedAt: artifact.updatedAt,
+        artifact,
+      }),
+    ),
+    ...documents.map(
+      (document): WorkstreamPageDocument => ({
+        source: "folder",
+        key: `folder:${document.path}`,
+        updatedAt: document.mtime,
+        document,
+      }),
+    ),
+  ];
+  return items.sort((a, b) => b.updatedAt - a.updatedAt || a.key.localeCompare(b.key));
+}
+
+/** Top-level entries named in the "Also in the folder" line. */
+export const FOLDER_OTHERS_LIMIT = 6;
+
+/**
+ * "`scripts/` (9 files)", "`run.sh`"… for the folder entries that aren't
+ * documents, directories first, capped; `more` counts the rest.
+ */
+export function summarizeFolderOthers(
+  others: readonly WorkstreamFolderEntry[],
+  limit = FOLDER_OTHERS_LIMIT,
+): { items: { name: string; detail?: string }[]; more: number } {
+  const ordered = [
+    ...others.filter((entry) => entry.kind === "directory"),
+    ...others.filter((entry) => entry.kind === "file"),
+  ];
+  const items = ordered.slice(0, limit).map((entry) => {
+    if (entry.kind === "file") return { name: entry.name };
+    const files = entry.files ?? 0;
+    const count = `${files}${entry.filesCapped ? "+" : ""} ${files === 1 && !entry.filesCapped ? "file" : "files"}`;
+    return { name: `${entry.name}/`, detail: count };
+  });
+  return { items, more: Math.max(0, ordered.length - items.length) };
 }

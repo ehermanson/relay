@@ -52,7 +52,14 @@ export function useWorkstreams() {
     [snapshot.members, byId],
   );
 
-  return { workstreams: snapshot.workstreams, members: snapshot.members, byId, workstreamFor };
+  return {
+    workstreams: snapshot.workstreams,
+    members: snapshot.members,
+    byId,
+    workstreamFor,
+    /** The first snapshot has arrived (an unknown id is then really unknown). */
+    loaded: data !== undefined,
+  };
 }
 
 export function useWorkstreamActions() {

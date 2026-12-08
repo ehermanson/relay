@@ -72,6 +72,18 @@ describe("importing another Relay home", () => {
     });
     mkdirSync(join(from.home, "html-renders", "chat-1"), { recursive: true });
     writeFileSync(join(from.home, "html-renders", "chat-1", "a.html"), "<p>hi</p>");
+    from.raw((db) => {
+      db.prepare(
+        `INSERT INTO artifacts (id, account_id, instance_id, title, kind, latest_version, created_at, updated_at)
+         VALUES ('art-1', 'default', 'chat-1', 'Doc', 'markdown', 1, 1, 1)`,
+      ).run();
+      db.prepare(
+        `INSERT INTO artifact_versions (artifact_id, n, instance_id, bytes, created_at)
+         VALUES ('art-1', 1, 'chat-1', 2, 1)`,
+      ).run();
+    });
+    mkdirSync(join(from.home, "artifacts", "art-1"), { recursive: true });
+    writeFileSync(join(from.home, "artifacts", "art-1", "v1.source.md"), "# a");
 
     const result = importRelayHome({
       fromDbPath: from.dbPath,
@@ -87,6 +99,10 @@ describe("importing another Relay home", () => {
       readFileSync(join(to.home, "html-renders", "chat-1", "a.html"), "utf8"),
       "<p>hi</p>",
     );
+    assert.equal(readFileSync(join(to.home, "artifacts", "art-1", "v1.source.md"), "utf8"), "# a");
+    to.raw((db) => {
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM artifact_versions").get().n, 1);
+    });
 
     to.raw((db) => {
       const chat1 = db

@@ -204,8 +204,12 @@ const FIXED_VARIABLES: Record<string, string> = {
   "--font-mono": '"SF Mono", Menlo, Consolas, "Liberation Mono", monospace',
 };
 
-export function htmlRenderThemeFragment(theme: HtmlRenderTheme): string {
-  return `#${THEME_FRAGMENT_KEY}=${encodeURIComponent(JSON.stringify(theme))}`;
+export function htmlRenderThemeFragment(
+  theme: HtmlRenderTheme,
+  options: { scroll?: boolean } = {},
+): string {
+  const fragment = `#${THEME_FRAGMENT_KEY}=${encodeURIComponent(JSON.stringify(theme))}`;
+  return options.scroll ? `${fragment}&relay-scroll=1` : fragment;
 }
 
 function rootRule(appearance: "light" | "dark", variables: Record<string, string>): string {
@@ -254,7 +258,9 @@ function relayHtmlRenderBootstrap(
     // A malformed fragment keeps the fallback theme.
   }
   const framed = window.parent !== window;
-  if (framed) document.documentElement.setAttribute("data-relay-framed", "");
+  // A viewer that scrolls the page itself (artifacts) keeps its scrollbar.
+  const scrolls = /[#&]relay-scroll=1(?:&|$)/.test(location.hash);
+  if (framed && !scrolls) document.documentElement.setAttribute("data-relay-framed", "");
   window.addEventListener("message", (event) => {
     const data = event.data as { type?: unknown; theme?: unknown } | null;
     if (framed && event.source === window.parent && data?.type === themeMessage) apply(data.theme);

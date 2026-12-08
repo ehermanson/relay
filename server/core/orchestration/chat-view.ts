@@ -7,6 +7,7 @@ import type {
   UserMessage,
 } from "#core/types.js";
 import { readUiView, summarizeUiView, UI_RENDER_EVENT } from "#core/ui-render.js";
+import { ARTIFACT_EVENT, readArtifactEventReference, relayArtifactLink } from "#core/artifacts.js";
 
 /**
  * A chat's conversation as an agent reads it through `chat_read`: bounded,
@@ -22,14 +23,17 @@ export interface ChatViewItem {
   cursor: string;
   /**
    * `agent` = an agent-authored note in this chat (not a human turn);
-   * `view` = a `ui_render` view, as text.
+   * `view` = a `ui_render` view, as text; `artifact` = an artifact version
+   * this chat wrote.
    */
-  role: "user" | "assistant" | "agent" | "tool" | "view";
+  role: "user" | "assistant" | "agent" | "tool" | "view" | "artifact";
   text: string;
   truncated?: boolean;
   timestamp: number;
   /** Sender name for `agent` items. */
   author?: string;
+  /** For `artifact` items: the artifact's link (latest version). */
+  link?: string;
 }
 
 export interface ChatView {
@@ -54,6 +58,8 @@ export interface ChatViewOptions {
   after?: string;
   /** Without `after`, the most recent `limit` items are returned. */
   limit?: number;
+  /** The current description of an artifact, for `artifact` items. */
+  describeArtifact?: (artifactId: string) => string | undefined;
 }
 
 export function buildChatView(history: HistoryEntry[], options: ChatViewOptions = {}): ChatView {
@@ -65,7 +71,7 @@ export function buildChatView(history: HistoryEntry[], options: ChatViewOptions 
     const ordinal = seen.get(entry.timestamp) ?? 0;
     seen.set(entry.timestamp, ordinal + 1);
     const key: CursorKey = [entry.timestamp, ordinal];
-    const item = toViewItem(entry, `${key[0]}.${key[1]}`, view);
+    const item = toViewItem(entry, `${key[0]}.${key[1]}`, view, options.describeArtifact);
     if (item) all.push({ ...item, key });
   }
 
@@ -124,7 +130,12 @@ function compareKeys(a: CursorKey, b: CursorKey): number {
   return a[0] - b[0] || a[1] - b[1];
 }
 
-function toViewItem(entry: HistoryEntry, cursor: string, view: ChatViewMode): ChatViewItem | null {
+function toViewItem(
+  entry: HistoryEntry,
+  cursor: string,
+  view: ChatViewMode,
+  describeArtifact?: (artifactId: string) => string | undefined,
+): ChatViewItem | null {
   const message = entry.message;
   switch (message.type) {
     case "user": {
@@ -166,6 +177,27 @@ function toViewItem(entry: HistoryEntry, cursor: string, view: ChatViewMode): Ch
     }
     case "system_event": {
       const event = message as SystemEventMessage;
+      if (event.event === ARTIFACT_EVENT) {
+        const ref = readArtifactEventReference(event.payload);
+        if (!ref) return null;
+        const description = describeArtifact?.(ref.artifactId);
+        const text = [
+          `${ref.created ? "Created" : "Revised"} ${ref.kind} artifact "${ref.title}" (version ${ref.version}): ${relayArtifactLink(ref.artifactId, ref.version)}`,
+          description,
+          ref.note ? `Note: ${ref.note}` : undefined,
+        ]
+          .filter(Boolean)
+          .join("\n");
+        return withText(
+          {
+            cursor,
+            role: "artifact",
+            timestamp: entry.timestamp,
+            link: relayArtifactLink(ref.artifactId),
+          },
+          text,
+        );
+      }
       if (event.event !== UI_RENDER_EVENT) return null;
       const uiView = readUiView(event.payload);
       if (!uiView) return null;

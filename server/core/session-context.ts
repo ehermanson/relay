@@ -96,6 +96,33 @@ export function withRelayBootstrapBlock(
   };
 }
 
+/**
+ * Remove the Relay block of `kind` added by `withRelayBootstrapBlock`, so a
+ * session restarted with different context doesn't carry the old block twice.
+ */
+export function withoutRelayBootstrapBlock(
+  bootstrap: ProviderSessionBootstrap | undefined,
+  kind: string,
+): ProviderSessionBootstrap | undefined {
+  if (!bootstrap) return undefined;
+  const removed = bootstrap.blocks.filter((block) => block.kind === kind);
+  if (removed.length === 0) return bootstrap;
+  let developerInstructions = bootstrap.developerInstructions;
+  for (const block of removed) {
+    const rendered = `## ${block.title}${block.source ? ` (${block.source})` : ""}\n${block.text.trim()}`;
+    developerInstructions = developerInstructions
+      ?.replace(`\n\n${rendered}`, "")
+      .replace(`Relay-specific session guidance:\n\n${rendered}`, "");
+  }
+  const blocks = bootstrap.blocks.filter((block) => block.kind !== kind);
+  if (blocks.length === 0) return undefined;
+  return {
+    ...bootstrap,
+    blocks,
+    ...(developerInstructions ? { developerInstructions } : { developerInstructions: undefined }),
+  };
+}
+
 export function getSessionContextFromRuntimePayload(
   runtimePayload: Record<string, unknown> | undefined,
 ): ProviderSessionContext | undefined {

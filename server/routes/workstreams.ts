@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import { randomUUID } from "node:crypto";
-import { realpathSync, statSync } from "node:fs";
+import { constants, realpathSync, statSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import {
@@ -9,6 +10,13 @@ import {
   type WorkstreamStatus,
   type WorkstreamsSnapshot,
 } from "#core/types.js";
+import {
+  HTML_RENDER_CONTENT_SECURITY_POLICY,
+  injectHtmlRenderBootstrap,
+} from "#core/html-render.js";
+import { inlineLocalImages } from "#core/html-render-images.js";
+import { WORKSTREAM_DOCUMENT_MAX_BYTES } from "#core/workstream-documents.js";
+import { resolveWorkstreamDocument, scanWorkstreamFolder } from "#core/workstream-folder.js";
 import { readJsonBody } from "#server/hono-utils.js";
 import type { AppEnv, HttpDeps } from "#server/route-types.js";
 
@@ -114,10 +122,58 @@ export function registerWorkstreamRoutes(app: Hono<AppEnv>, deps: HttpDeps): voi
       }
       const workstream = db().updateWorkstream(c.req.param("id"), patch, Date.now());
       if (!workstream) return c.json({ error: "Workstream not found" }, 404);
+      // A new folder (or none, or done) changes what an unused session should start with.
+      if (patch.folderPath !== undefined || patch.status !== undefined) {
+        await instanceManager.refreshUnusedSessionsInWorkstream(workstream.id);
+      }
       return c.json({ workstream });
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : "Failed to update" }, 400);
     }
+  });
+
+  // The linked folder's documents (Markdown and HTML), read-only. No folder
+  // (or a folder that is gone) is an empty list, not an error.
+  app.get("/api/workstreams/:id/documents", (c) => {
+    const workstream = db().getWorkstream(c.req.param("id"));
+    if (!workstream) return c.json({ error: "Workstream not found" }, 404);
+    return c.json(scanWorkstreamFolder(workstream.folderPath));
+  });
+
+  // One document. Markdown as plain text; HTML as a page in the same
+  // opaque-origin sandbox as artifact pages. The path must resolve (realpath)
+  // inside the folder's real path; everything else is a 404.
+  app.get("/api/workstreams/:id/documents/file", async (c) => {
+    const workstream = db().getWorkstream(c.req.param("id"));
+    if (!workstream) return c.json({ error: "Workstream not found" }, 404);
+    const doc = resolveWorkstreamDocument(workstream.folderPath, c.req.query("path"));
+    if (!doc) return c.json({ error: "Document not found" }, 404);
+    if (doc.size > WORKSTREAM_DOCUMENT_MAX_BYTES) {
+      return c.json({ error: "Document is too large to show" }, 413);
+    }
+    const bytes = await readBounded(doc.realPath, WORKSTREAM_DOCUMENT_MAX_BYTES);
+    if (!bytes) return c.json({ error: "Document not found" }, 404);
+    const headers = {
+      "Content-Security-Policy": HTML_RENDER_CONTENT_SECURITY_POLICY,
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      // A live file: always re-read.
+      "Cache-Control": "no-store",
+      "Last-Modified": new Date(doc.mtime).toUTCString(),
+    };
+    if (doc.kind === "markdown") {
+      return new Response(new Uint8Array(bytes), {
+        headers: { ...headers, "Content-Type": "text/plain; charset=utf-8" },
+      });
+    }
+    // Themed and sized like an artifact page. Absolute-path images are inlined
+    // when they all resolve; relative assets (./style.css, img/a.png) don't
+    // load, since the page is served from an API URL, not from the folder.
+    let html = bytes.toString("utf8");
+    html = await inlineLocalImages(html).catch(() => html);
+    return new Response(injectHtmlRenderBootstrap(html), {
+      headers: { ...headers, "Content-Type": "text/html; charset=utf-8" },
+    });
   });
 
   app.delete("/api/workstreams/:id", (c) => {
@@ -140,9 +196,37 @@ export function registerWorkstreamRoutes(app: Hono<AppEnv>, deps: HttpDeps): voi
         return c.json({ error: "Workstream not found" }, 404);
       }
       db().setChatWorkstream(c.req.param("id"), workstreamId, "manual", Date.now());
+      // Its chat-scoped artifacts follow it into the Workstream.
+      if (workstreamId)
+        instanceManager.moveChatArtifactsIntoWorkstream(c.req.param("id"), workstreamId);
+      // A chat that hasn't been sent anything yet restarts its unused session,
+      // so its first turn already has (or no longer has) the Workstream.
+      await instanceManager.refreshUnusedSessionWorkstream(c.req.param("id"));
       return c.json({ success: true });
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : "Failed to update" }, 400);
     }
   });
+}
+
+/** Read at most `limit` bytes (a file that grew after `stat` is cut, not trusted). */
+async function readBounded(path: string, limit: number): Promise<Buffer | null> {
+  let handle;
+  try {
+    // The path is already real; O_NOFOLLOW refuses a symlink swapped in since.
+    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    if (!(await handle.stat()).isFile()) return null;
+    const buffer = Buffer.alloc(limit);
+    let length = 0;
+    while (length < limit) {
+      const { bytesRead } = await handle.read(buffer, length, limit - length, length);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    return buffer.subarray(0, length);
+  } catch {
+    return null;
+  } finally {
+    await handle?.close();
+  }
 }

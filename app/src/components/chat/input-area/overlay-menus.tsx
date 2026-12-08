@@ -16,6 +16,7 @@ import {
 import { FileIcon } from "@/components/ui/file-icon";
 import { Spinner } from "@/components/ui/spinner";
 import { ListChecks } from "lucide-react";
+import { ArtifactKindIcon } from "@/components/artifacts/artifact-kind-icon";
 
 const PRIORITY_LABELS: Record<number, string> = {
   0: "P0",
@@ -54,10 +55,12 @@ export function MentionMenu({
   onApplyMentionEntry: (entry: MentionEntry) => void;
   mentionListRef: RefObject<HTMLDivElement | null>;
 }) {
-  const fileEntries = mentionEntries.filter((e) => e.kind !== "task");
+  const fileEntries = mentionEntries.filter((e) => e.kind === "file" || e.kind === "directory");
   const taskEntries = mentionEntries.filter((e) => e.kind === "task");
+  const artifactEntries = mentionEntries.filter((e) => e.kind === "artifact");
   const hasFiles = fileEntries.length > 0;
   const hasTasks = taskEntries.length > 0;
+  const hasArtifacts = artifactEntries.length > 0;
 
   return (
     <div
@@ -69,7 +72,50 @@ export function MentionMenu({
           className="max-h-72 overflow-x-hidden overflow-y-auto p-1"
           role="listbox"
         >
-          {!loading && !hasFiles && !hasTasks && (
+          {hasArtifacts && (
+            <>
+              <MentionGroup heading="Artifacts">
+                {artifactEntries.map((entry) => {
+                  const artifact = entry as Extract<MentionEntry, { kind: "artifact" }>;
+                  const key = mentionEntryKey(entry);
+                  const selected = key === selectedMentionKey;
+                  return (
+                    <div
+                      key={key}
+                      role="option"
+                      aria-selected={selected}
+                      data-menu-item-id={key}
+                      onMouseEnter={() => onSelectMentionKey(key)}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => onApplyMentionEntry(entry)}
+                      className={`${ITEM_BASE} gap-2.5 py-2 ${selected ? ITEM_SELECTED : ""}`}
+                    >
+                      <ArtifactKindIcon
+                        kind={artifact.artifactKind}
+                        size={14}
+                        className="shrink-0 text-accent"
+                      />
+                      <div className="min-w-0 flex flex-1 items-baseline gap-2">
+                        <div className="truncate text-[0.8125rem] font-medium text-text">
+                          {artifact.title}
+                        </div>
+                        {artifact.description ? (
+                          <div className="truncate text-[0.75rem] text-muted">
+                            {artifact.description}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </MentionGroup>
+              {(hasFiles || loading || hasTasks) && (
+                <div className="-mx-1 my-1 h-px bg-border/70" />
+              )}
+            </>
+          )}
+
+          {!loading && !hasFiles && !hasTasks && !hasArtifacts && (
             <div className="py-6 text-center text-sm text-muted">
               No matching files, folders, or tasks.
             </div>
@@ -77,14 +123,14 @@ export function MentionMenu({
 
           {/* Files section */}
           {loading && !hasFiles ? (
-            <MentionGroup heading={hasTasks ? "Files" : undefined}>
+            <MentionGroup heading={hasTasks || hasArtifacts ? "Files" : undefined}>
               <div className="flex items-center gap-2 px-2 py-2 text-[0.8125rem] text-muted">
                 <Spinner size={12} className="text-muted" />
                 <span>Searching files…</span>
               </div>
             </MentionGroup>
           ) : hasFiles ? (
-            <MentionGroup heading={hasTasks ? "Files" : undefined}>
+            <MentionGroup heading={hasTasks || hasArtifacts ? "Files" : undefined}>
               {fileEntries.map((entry) => {
                 const fileEntry = entry as Extract<MentionEntry, { kind: "file" | "directory" }>;
                 const key = mentionEntryKey(entry);

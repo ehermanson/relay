@@ -12,6 +12,8 @@ import { videoContentType } from "@shared/video-attachments";
 import { localImageSrc } from "@/lib/local-file-url";
 import { parseChatLinkHref, splitChatLinks } from "@/lib/chat-links";
 import { ChatLinkChip } from "@/components/chat/chat-link-chip";
+import { ArtifactLinkChip } from "@/components/artifacts/artifact-link-chip";
+import { parseArtifactLinkHref, splitArtifactLinks } from "@shared/artifacts";
 
 interface MarkdownContentProps {
   text: string;
@@ -51,12 +53,16 @@ const TOKEN_AST_RE = new RegExp(
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type MdastNode = any;
 
-// ── Remark plugin: bare relay://chat/<id> references → link nodes (chat chips) ──
+// ── Remark plugin: bare relay://chat/<id> and relay://artifact/<id> references → link nodes (chips) ──
 // GFM only autolinks http(s)/www/email, and agents write chat links bare.
 function remarkChatLinks() {
   return (tree: MdastNode) => {
     walkChatLinks(tree, false);
   };
+}
+
+function linkNode(href: string): MdastNode {
+  return { type: "link", url: href, children: [{ type: "text", value: href }] };
 }
 
 function walkChatLinks(node: MdastNode, insideLink: boolean): void {
@@ -65,22 +71,33 @@ function walkChatLinks(node: MdastNode, insideLink: boolean): void {
   for (const child of node.children as MdastNode[]) {
     if (child.type === "text" && !insideLink) {
       for (const segment of splitChatLinks(child.value as string)) {
-        next.push(
-          segment.kind === "text"
-            ? { type: "text", value: segment.text }
-            : {
-                type: "link",
-                url: segment.href,
-                children: [{ type: "text", value: segment.href }],
-              },
-        );
+        if (segment.kind === "chat") {
+          next.push(linkNode(segment.href));
+          continue;
+        }
+        // Artifact links (`relay://artifact/<id>[@n]`) become chips the same way.
+        for (const part of splitArtifactLinks(segment.text)) {
+          next.push(
+            part.kind === "text" ? { type: "text", value: part.text } : linkNode(part.href),
+          );
+        }
       }
+    } else if (child.type === "inlineCode" && !insideLink && isRelayLink(child.value)) {
+      // Agents often wrap a link in backticks. A code span that is nothing but
+      // one Relay link is a reference, not code; anything longer stays code.
+      next.push(linkNode((child.value as string).trim()));
     } else {
       walkChatLinks(child, insideLink || child.type === "link");
       next.push(child);
     }
   }
   node.children = next;
+}
+
+function isRelayLink(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const href = value.trim();
+  return parseChatLinkHref(href) !== null || parseArtifactLinkHref(href) !== null;
 }
 
 function remarkMentions() {
@@ -453,6 +470,13 @@ function MarkdownLink({
     return <ChatLinkChip chatId={chatId} label={label} className={LINK_CHIP_CLASS} />;
   }
 
+  const artifactRef = parseArtifactLinkHref(href);
+  if (artifactRef) {
+    const text = textOf(children).trim();
+    const label = text && text !== href ? text : undefined;
+    return <ArtifactLinkChip artifact={artifactRef} label={label} className={LINK_CHIP_CLASS} />;
+  }
+
   if (href.startsWith("relay-file-mention:")) {
     const path = href.slice("relay-file-mention:".length);
     const basename = path.split("/").pop() || path;
@@ -610,7 +634,7 @@ const MD_COMPONENTS = {
 };
 
 function transformUrl(url: string, key: string): string {
-  if (url.startsWith("relay-") || parseChatLinkHref(url)) return url;
+  if (url.startsWith("relay-") || parseChatLinkHref(url) || parseArtifactLinkHref(url)) return url;
   if (key === "src") {
     const local = localImageSrc(url);
     if (local) return local;

@@ -19,6 +19,7 @@ import { useLayoutStore } from "@/stores/layout-store";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useResizablePanel } from "@/hooks/use-resizable-panel";
 import { useWSState } from "@/context/websocket-context";
+import { useArtifactChangeSubscription } from "@/hooks/use-artifacts";
 
 export function AppLayout() {
   const search = useSearchDialog();
@@ -29,6 +30,7 @@ export function AppLayout() {
   const sidebarLayout = useSidebarLayout();
   const SidebarComponent = sidebarLayout === "inbox" ? InboxSidebar : Sidebar;
   const { isConnected } = useWSState();
+  useArtifactChangeSubscription();
   const { theme } = useTheme();
   useEffect(() => {
     void getDesktop()

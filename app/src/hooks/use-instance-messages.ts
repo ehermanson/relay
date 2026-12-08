@@ -24,6 +24,7 @@ import { classifyLargeUserText } from "@/lib/message-rendering";
 import { hasAnchorInItems, isMainStreamAgent } from "@/lib/agents";
 import { mergeAgentInfo } from "@shared/agent-info";
 import { HTML_RENDER_EVENT, readHtmlRenderReference } from "@shared/html-render";
+import { ARTIFACT_EVENT, readArtifactEventReference } from "@shared/artifacts";
 import { readUiView, UI_RENDER_EVENT } from "@shared/ui-render";
 import { upsertUiViewItem } from "@/lib/ui-render-layout";
 import { INTERACTIVE_TOOLS } from "@shared/tools";
@@ -577,6 +578,9 @@ export function replayHistory(history: HistoryEntry[]): ReplayResult {
         } else if (msg.event === HTML_RENDER_EVENT) {
           const render = readHtmlRenderReference(msg.payload);
           if (render) main.push({ kind: "html-render", render, timestamp: entry.timestamp });
+        } else if (msg.event === ARTIFACT_EVENT) {
+          const artifact = readArtifactEventReference(msg.payload);
+          if (artifact) main.push({ kind: "artifact", artifact, timestamp: entry.timestamp });
         } else if (msg.event === UI_RENDER_EVENT) {
           const view = readUiView(msg.payload);
           if (view) main.push({ kind: "ui-render", view, timestamp: entry.timestamp });
@@ -1228,6 +1232,15 @@ function coreReducer(state: State, action: Action): State {
         return {
           ...state,
           items: [...state.items, { kind: "html-render", render, timestamp: Date.now() }],
+        };
+      }
+      if (action.message.event === ARTIFACT_EVENT) {
+        const artifact = readArtifactEventReference(action.message.payload);
+        if (!artifact) return state;
+        // Like a page: a write mid-turn never ends the turn.
+        return {
+          ...state,
+          items: [...state.items, { kind: "artifact", artifact, timestamp: Date.now() }],
         };
       }
       if (action.message.event === UI_RENDER_EVENT) {

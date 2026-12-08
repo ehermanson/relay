@@ -155,6 +155,7 @@ const TAB_LABELS: Record<SidecarTab, string> = {
   plan: "Plan",
   context: "Context",
   review: "Review",
+  artifacts: "Artifacts",
   aside: "Aside",
 };
 
@@ -188,6 +189,10 @@ interface SidecarProps {
   onSelectTab?: (tab: SidecarTab) => void;
   /** Called when the close (X) button is clicked. */
   reviewContent?: ReactNode;
+  /** The Artifacts tab (list or viewer). */
+  artifactsContent?: ReactNode;
+  /** Artifacts in scope, shown as the Artifacts tab count. */
+  artifactsCount?: number;
   /** Aside ("btw") threads for this chat, rendered by the Aside tab. */
   asideContent?: ReactNode;
   /** Number of asides, shown as the Aside tab count. */
@@ -226,6 +231,8 @@ export const Sidecar = memo(
     activeTab,
     onSelectTab,
     reviewContent,
+    artifactsContent,
+    artifactsCount = 0,
     asideContent,
     asideCount = 0,
     onClose,
@@ -264,9 +271,10 @@ export const Sidecar = memo(
         if (tab === "files" && files) def.count = files.length;
         if (tab === "agents" && agentCount > 0) def.count = agentCount;
         if (tab === "aside" && asideCount > 0) def.count = asideCount;
+        if (tab === "artifacts" && artifactsCount > 0) def.count = artifactsCount;
         return def;
       });
-    }, [tabs, tasks, files, agentCount, asideCount]);
+    }, [tabs, tasks, files, agentCount, asideCount, artifactsCount]);
 
     const renderTabContent = (key: string) => {
       if (key === "tasks" && hasTasks) return <TasksPanel tasks={tasks} />;
@@ -306,6 +314,11 @@ export const Sidecar = memo(
         );
       if (key === "review" && hasReview) {
         return <div className="min-h-0 flex-1 overflow-hidden">{reviewContent}</div>;
+      }
+      if (key === "artifacts" && artifactsContent) {
+        return (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{artifactsContent}</div>
+        );
       }
       if (key === "aside" && asideContent) {
         return <div className="min-h-0 flex-1 overflow-hidden">{asideContent}</div>;
@@ -372,6 +385,8 @@ export const Sidecar = memo(
       prev.planContent === next.planContent &&
       prev.reviewContent === next.reviewContent &&
       prev.asideContent === next.asideContent &&
+      prev.artifactsContent === next.artifactsContent &&
+      prev.artifactsCount === next.artifactsCount &&
       prev.asideCount === next.asideCount &&
       prev.onSelectTab === next.onSelectTab &&
       prev.onClose === next.onClose &&

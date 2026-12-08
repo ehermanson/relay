@@ -13,7 +13,15 @@
 import { useCallback, useMemo } from "react";
 import { create } from "zustand";
 
-export type SidecarTab = "tasks" | "agents" | "files" | "plan" | "context" | "review" | "aside";
+export type SidecarTab =
+  | "tasks"
+  | "agents"
+  | "files"
+  | "plan"
+  | "context"
+  | "review"
+  | "artifacts"
+  | "aside";
 
 const VALID_TABS: ReadonlySet<SidecarTab> = new Set([
   "tasks",
@@ -22,6 +30,7 @@ const VALID_TABS: ReadonlySet<SidecarTab> = new Set([
   "plan",
   "context",
   "review",
+  "artifacts",
   "aside",
 ]);
 
@@ -33,6 +42,7 @@ const FALLBACK_ORDER: readonly SidecarTab[] = [
   "plan",
   "context",
   "review",
+  "artifacts",
   // Last: an empty aside tab is only worth showing when chosen.
   "aside",
 ];
@@ -168,6 +178,8 @@ interface UseSidecarPanelsOptions {
    */
   contentLoading?: boolean;
   hasReviewContent?: boolean;
+  /** The chat has artifacts in scope, or one is open in the viewer. */
+  hasArtifactsContent?: boolean;
   /** The chat has asides to show. */
   hasAsideContent?: boolean;
   /**
@@ -210,6 +222,7 @@ export function useSidecarPanels({
   hasAgentsContent = false,
   contentLoading = false,
   hasReviewContent = false,
+  hasArtifactsContent = false,
   hasAsideContent = false,
   canStartAside = false,
 }: UseSidecarPanelsOptions): UseSidecarPanelsResult {
@@ -242,6 +255,8 @@ export function useSidecarPanels({
           return hasStats;
         case "review":
           return hasReviewContent;
+        case "artifacts":
+          return hasArtifactsContent;
         case "aside":
           return hasAsideContent || (canStartAside && activeTab === "aside");
       }
@@ -256,6 +271,7 @@ export function useSidecarPanels({
       hasPlanContent,
       hasStats,
       hasReviewContent,
+      hasArtifactsContent,
     ],
   );
 

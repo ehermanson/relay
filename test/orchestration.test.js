@@ -139,6 +139,7 @@ describe("MCP protocol", () => {
       "chat_send",
       "html_render",
       "ui_render",
+      "artifact_write",
     ]);
     for (const tool of res.result.tools) {
       assert.equal(tool.inputSchema.type, "object");

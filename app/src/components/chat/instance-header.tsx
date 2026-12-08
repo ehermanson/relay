@@ -20,6 +20,7 @@ import {
   MessageCircleQuestion,
   Pencil,
   ScrollText,
+  Shapes,
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -70,6 +71,9 @@ interface SidecarTogglesProps {
   canStartAside?: boolean;
   /** Opening the Aside tab when hidden (starts one when there are none). */
   onOpenAside?: () => void;
+  /** Artifacts in the chat's scope; the toggle shows when the tab has content. */
+  artifactsCount?: number;
+  hasArtifactsContent?: boolean;
   hasStats: boolean;
   stats?: SessionStats;
   provider?: ProviderKind;
@@ -102,6 +106,8 @@ function SidecarToggles({
   asideCount = 0,
   canStartAside = false,
   onOpenAside,
+  artifactsCount = 0,
+  hasArtifactsContent = false,
   hasStats,
   stats,
   provider,
@@ -120,6 +126,7 @@ function SidecarToggles({
     hasPlanContent ||
     hasReviewContent ||
     hasAsideToggle ||
+    hasArtifactsContent ||
     hasStats;
   if (!loading && !hasAny) return null;
 
@@ -200,6 +207,20 @@ function SidecarToggles({
                 </Button>
               </Tooltip>
             )}
+            {hasArtifactsContent && (
+              <Tooltip content={isShowing("artifacts") ? "Hide artifacts" : "Show artifacts"}>
+                <Button
+                  variant="icon"
+                  toggled={isShowing("artifacts")}
+                  onClick={() => onSelectTab("artifacts")}
+                  className="relative shrink-0"
+                  aria-label="Artifacts"
+                >
+                  <Shapes size={15} strokeWidth={2} />
+                  {artifactsCount > 0 && <CountBadge count={artifactsCount} />}
+                </Button>
+              </Tooltip>
+            )}
             {hasAsideToggle && (
               <Tooltip content={isShowing("aside") ? "Hide aside" : "Open aside (btw)"}>
                 <Button
@@ -267,6 +288,8 @@ interface InstanceHeaderProps {
   hasAgentsContent?: boolean;
   hasPlanContent: boolean;
   hasReviewContent: boolean;
+  artifactsCount?: number;
+  hasArtifactsContent?: boolean;
   asideCount?: number;
   canStartAside?: boolean;
   /** Open the Aside tab (mobile: also the sidecar overlay). */
@@ -403,6 +426,8 @@ export function InstanceHeader({
   asideCount = 0,
   canStartAside = false,
   onOpenAside,
+  artifactsCount = 0,
+  hasArtifactsContent = false,
   hasStats,
   sidecarContentCount,
   loadingSidecarActions = false,
@@ -652,6 +677,8 @@ export function InstanceHeader({
             asideCount={asideCount}
             canStartAside={canStartAside}
             onOpenAside={onOpenAside}
+            artifactsCount={artifactsCount}
+            hasArtifactsContent={hasArtifactsContent}
             hasStats={hasStats}
             stats={instance.stats}
             provider={instance.provider}
@@ -785,6 +812,8 @@ export function InstanceHeader({
           asideCount={asideCount}
           canStartAside={canStartAside}
           onOpenAside={onOpenAside}
+          artifactsCount={artifactsCount}
+          hasArtifactsContent={hasArtifactsContent}
           hasStats={hasStats}
           stats={instance.stats}
           provider={instance.provider}

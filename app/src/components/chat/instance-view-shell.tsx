@@ -5,6 +5,7 @@ import { LazyTerminalPanel } from "@/components/terminal/lazy-terminal-panel";
 import { Sidecar } from "@/components/chat/sidecar";
 import { ReviewSidecarPanel } from "@/components/chat/review-sidecar-panel";
 import { AsideSidecarPanel } from "@/components/chat/aside-sidecar-panel";
+import { ArtifactsSidecarPanel } from "@/components/artifacts/artifacts-sidecar-panel";
 import { ReviewSetupPanel } from "@/components/chat/review-setup-panel";
 import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { InstanceViewContent } from "@/components/chat/instance-view-content";
@@ -93,6 +94,10 @@ export function InstanceViewShell() {
       />
     ) : undefined;
 
+  const artifactsContent = shared.hasArtifactsContent ? (
+    <ArtifactsSidecarPanel instanceId={shared.instance.id} />
+  ) : undefined;
+
   if (shared.compact) {
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -173,6 +178,8 @@ export function InstanceViewShell() {
                   reviewContent={reviewContent}
                   asideContent={asideContent}
                   asideCount={shared.attachedAsides.length}
+                  artifactsContent={artifactsContent}
+                  artifactsCount={shared.artifactsCount}
                   stats={shared.instance.stats}
                   items={shared.items}
                   agents={shared.agents}
@@ -205,6 +212,8 @@ export function InstanceViewShell() {
             reviewContent={reviewContent}
             asideContent={asideContent}
             asideCount={shared.attachedAsides.length}
+            artifactsContent={artifactsContent}
+            artifactsCount={shared.artifactsCount}
             stats={shared.instance.stats}
             items={shared.items}
             agents={shared.agents}

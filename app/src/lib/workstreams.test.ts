@@ -2,11 +2,15 @@ import { describe, expect, it } from "vitest";
 import type { InboxEntry } from "./inbox";
 import {
   buildWorkstreamFolders,
+  buildWorkstreamPageChats,
   capWorkstreamEntries,
   excludeFolderedEntries,
   getWorkstreamAccent,
+  mergeWorkstreamDocuments,
+  summarizeFolderOthers,
   WORKSTREAM_FOLDER_LIMIT,
 } from "./workstreams";
+import type { ArtifactSummary } from "@shared/artifacts";
 import type { InstanceInfo, Workstream } from "@shared/types";
 
 function entry(
@@ -122,5 +126,72 @@ describe("excludeFolderedEntries", () => {
 describe("getWorkstreamAccent", () => {
   it("is stable for an id", () => {
     expect(getWorkstreamAccent({ id: "w1" })).toBe(getWorkstreamAccent({ id: "w1" }));
+  });
+});
+
+describe("buildWorkstreamPageChats", () => {
+  it("keeps the workstream's chats, active by list order and done by recency", () => {
+    const members = { a: "w", b: "w", c: "w", d: "other", e: "w" };
+    const chats = buildWorkstreamPageChats("w", members, [
+      entry("a", {}, { lastMessage: { text: "x", from: "user", timestamp: 10 } as never }),
+      entry("b", {}, { lastMessage: { text: "x", from: "user", timestamp: 30 } as never }),
+      entry("c", { pinned: true }, { pinned: true, lastActivityAt: 1 }),
+      entry("d"),
+      entry("e", { done: true, recencyAt: 5 }),
+    ]);
+    expect(chats.active.map((e) => e.instance.id)).toEqual(["c", "b", "a"]);
+    expect(chats.done.map((e) => e.instance.id)).toEqual(["e"]);
+  });
+
+  it("counts attention and running like the inbox", () => {
+    const chats = buildWorkstreamPageChats("w", { a: "w", b: "w", c: "w" }, [
+      entry("a", {}, { status: "idle", pendingPlan: { content: "p" } as never }),
+      entry("b", {}, { status: "processing" }),
+      // A stopped chat never needs attention.
+      entry("c", {}, { status: "stopped", pendingPlan: { content: "p" } as never }),
+    ]);
+    expect(chats.attention).toBe(1);
+    expect(chats.running).toBe(1);
+  });
+});
+
+describe("mergeWorkstreamDocuments", () => {
+  it("mixes artifacts and folder files newest first", () => {
+    const artifact = { id: "a1", title: "Report", kind: "html", updatedAt: 20 } as ArtifactSummary;
+    const merged = mergeWorkstreamDocuments(
+      [artifact],
+      [
+        { path: "STATUS.md", kind: "markdown", title: "Status", mtime: 30, size: 1 },
+        { path: "old.md", kind: "markdown", title: "Old", mtime: 10, size: 1 },
+      ],
+    );
+    expect(merged.map((item) => item.key)).toEqual([
+      "folder:STATUS.md",
+      "artifact:a1",
+      "folder:old.md",
+    ]);
+  });
+});
+
+describe("summarizeFolderOthers", () => {
+  it("names directories first with file counts, then files, capped", () => {
+    expect(
+      summarizeFolderOthers(
+        [
+          { name: "run.sh", kind: "file" },
+          { name: "scripts", kind: "directory", files: 9 },
+          { name: "app", kind: "directory", files: 400, filesCapped: true },
+          { name: "one", kind: "directory", files: 1 },
+        ],
+        3,
+      ),
+    ).toEqual({
+      items: [
+        { name: "scripts/", detail: "9 files" },
+        { name: "app/", detail: "400+ files" },
+        { name: "one/", detail: "1 file" },
+      ],
+      more: 1,
+    });
   });
 });

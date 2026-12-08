@@ -388,6 +388,34 @@ describe("workstream context block", () => {
     assert.match(block.text, /### Status\.md\n\nWhere things stand\./);
   });
 
+  it("lists the workstream's artifacts, with or without a folder", () => {
+    const artifact = (n) => ({
+      id: `0f3a2c1e-1111-4222-8333-${String(n).padStart(12, "0")}`,
+      accountId: "default",
+      workstreamId: "w1",
+      instanceId: "c",
+      title: `Doc ${n}`,
+      kind: "markdown",
+      description: n === 1 ? "The status report" : undefined,
+      latestVersion: 2,
+      createdAt: 0,
+      updatedAt: Date.UTC(2026, 11, 1),
+    });
+    const alone = buildWorkstreamContextBlock(workstream("w1", { name: "GraphQL" }), [artifact(1)]);
+    assert.ok(alone, "artifacts alone make a block");
+    assert.equal(alone.source, undefined);
+    assert.doesNotMatch(alone.text, /working folder/);
+    assert.match(
+      alone.text,
+      /- Doc 1 \(markdown, v2, updated 2026-12-01\): relay:\/\/artifact\/0f3a2c1e-1111-4222-8333-000000000001 — The status report/,
+    );
+    const many = Array.from({ length: 25 }, (_, i) => artifact(i + 1));
+    const capped = buildWorkstreamContextBlock(workstream("w1", { folderPath: folder }), many);
+    assert.match(capped.text, /working folder/);
+    assert.equal((capped.text.match(/relay:\/\/artifact\//g) ?? []).length, 20);
+    assert.match(capped.text, /5 more: artifact_list/);
+  });
+
   it("cuts a long file and says where the rest is", () => {
     writeFileSync(join(folder, "README.md"), "x".repeat(50_000));
     const block = buildWorkstreamContextBlock(workstream("w1", { folderPath: folder }));

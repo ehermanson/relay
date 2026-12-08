@@ -20,6 +20,17 @@ import type {
   WorkstreamsSnapshot,
 } from "@shared/types";
 import { getDefaultProviderCapabilities } from "@shared/provider-catalog";
+import {
+  artifactApiUrl,
+  artifactSourceUrl,
+  type ArtifactSummary,
+  type ArtifactVersionInfo,
+} from "@shared/artifacts";
+import {
+  workstreamDocumentFileUrl,
+  workstreamDocumentsUrl,
+  type WorkstreamDocumentsResponse,
+} from "@shared/workstream-documents";
 
 export class ApiError extends Error {
   status: number;
@@ -1266,4 +1277,69 @@ export async function setChatWorkstream(
     body: JSON.stringify({ workstreamId }),
   });
   if (!res.ok) return readWorkstreamError(res, "Failed to update workstream");
+}
+
+// ── Artifacts ───────────────────────────────────────────────────────────────
+
+/**
+ * Artifacts in a chat's scope (`instanceId`), a Workstream's (`workstreamId`),
+ * or the whole account's.
+ */
+export async function fetchArtifacts(params: {
+  instanceId?: string;
+  workstreamId?: string;
+  accountId?: string;
+}): Promise<ArtifactSummary[]> {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) if (value) search.set(key, value);
+  const query = search.toString();
+  const res = await fetch(`/api/artifacts${query ? `?${query}` : ""}`);
+  if (!res.ok) throw new ApiError("Failed to load artifacts", res.status);
+  const data = (await res.json()) as { artifacts?: ArtifactSummary[] };
+  return data.artifacts ?? [];
+}
+
+export async function fetchArtifact(
+  id: string,
+): Promise<{ artifact: ArtifactSummary; versions: ArtifactVersionInfo[] } | null> {
+  const res = await fetch(artifactApiUrl(id));
+  if (res.status === 404) return null;
+  if (!res.ok) throw new ApiError("Failed to load artifact", res.status);
+  return (await res.json()) as { artifact: ArtifactSummary; versions: ArtifactVersionInfo[] };
+}
+
+export async function fetchArtifactSource(id: string, version: number): Promise<string> {
+  const res = await fetch(artifactSourceUrl(id, version));
+  if (!res.ok) throw new ApiError("Failed to load artifact", res.status);
+  return res.text();
+}
+
+export async function fetchWorkstreamDocuments(
+  workstreamId: string,
+): Promise<WorkstreamDocumentsResponse> {
+  const res = await fetch(workstreamDocumentsUrl(workstreamId));
+  if (!res.ok) return readWorkstreamError(res, "Failed to load the folder");
+  return (await res.json()) as WorkstreamDocumentsResponse;
+}
+
+/** A folder Markdown document's text (HTML documents are framed, never fetched). */
+export async function fetchWorkstreamDocumentText(
+  workstreamId: string,
+  path: string,
+): Promise<string> {
+  const res = await fetch(workstreamDocumentFileUrl(workstreamId, path));
+  if (!res.ok) throw new ApiError("Failed to load the document", res.status);
+  return res.text();
+}
+
+export async function moveArtifactToWorkstream(id: string, workstreamId: string): Promise<void> {
+  const res = await fetch(`${artifactApiUrl(id)}/workstream`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ workstreamId }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ error: "Failed to move artifact" }));
+    throw new ApiError(data.error || "Failed to move artifact", res.status);
+  }
 }

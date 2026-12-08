@@ -15,6 +15,7 @@ import { Route as SplatRouteImport } from './routes/$'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AppSandboxRouteImport } from './routes/_app/sandbox'
+import { Route as AppWorkstreamsWorkstreamIdRouteImport } from './routes/_app/workstreams/$workstreamId'
 import { Route as AppSettingsSplatRouteImport } from './routes/_app/settings/$'
 import { Route as AppProjectsProjectIdRouteImport } from './routes/_app/projects/$projectId'
 import { Route as AppProjectsProjectIdIndexRouteImport } from './routes/_app/projects/$projectId/index'
@@ -58,6 +59,12 @@ const AppSandboxRoute = AppSandboxRouteImport.update({
   path: '/sandbox',
   getParentRoute: () => AppRoute,
 } as any)
+const AppWorkstreamsWorkstreamIdRoute =
+  AppWorkstreamsWorkstreamIdRouteImport.update({
+    id: '/workstreams/$workstreamId',
+    path: '/workstreams/$workstreamId',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppSettingsSplatRoute = AppSettingsSplatRouteImport.update({
   id: '/$',
   path: '/$',
@@ -143,6 +150,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof AppSettingsRouteWithChildren
   '/projects/$projectId': typeof AppProjectsProjectIdRouteWithChildren
   '/settings/$': typeof AppSettingsSplatRoute
+  '/workstreams/$workstreamId': typeof AppWorkstreamsWorkstreamIdRoute
   '/projects/$projectId/': typeof AppProjectsProjectIdIndexRoute
   '/projects/$projectId/chats/$chatId': typeof AppProjectsProjectIdChatsChatIdRoute
   '/projects/$projectId/plans/$planSlug': typeof AppProjectsProjectIdPlansPlanSlugRoute
@@ -162,6 +170,7 @@ export interface FileRoutesByTo {
   '/settings': typeof AppSettingsRouteWithChildren
   '/': typeof AppIndexRoute
   '/settings/$': typeof AppSettingsSplatRoute
+  '/workstreams/$workstreamId': typeof AppWorkstreamsWorkstreamIdRoute
   '/projects/$projectId': typeof AppProjectsProjectIdIndexRoute
   '/projects/$projectId/chats/$chatId': typeof AppProjectsProjectIdChatsChatIdRoute
   '/projects/$projectId/plans/$planSlug': typeof AppProjectsProjectIdPlansPlanSlugRoute
@@ -184,6 +193,7 @@ export interface FileRoutesById {
   '/_app/': typeof AppIndexRoute
   '/_app/projects/$projectId': typeof AppProjectsProjectIdRouteWithChildren
   '/_app/settings/$': typeof AppSettingsSplatRoute
+  '/_app/workstreams/$workstreamId': typeof AppWorkstreamsWorkstreamIdRoute
   '/_app/projects/$projectId/': typeof AppProjectsProjectIdIndexRoute
   '/_app/projects/$projectId/chats/$chatId': typeof AppProjectsProjectIdChatsChatIdRoute
   '/_app/projects/$projectId/plans/$planSlug': typeof AppProjectsProjectIdPlansPlanSlugRoute
@@ -206,6 +216,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/projects/$projectId'
     | '/settings/$'
+    | '/workstreams/$workstreamId'
     | '/projects/$projectId/'
     | '/projects/$projectId/chats/$chatId'
     | '/projects/$projectId/plans/$planSlug'
@@ -225,6 +236,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/'
     | '/settings/$'
+    | '/workstreams/$workstreamId'
     | '/projects/$projectId'
     | '/projects/$projectId/chats/$chatId'
     | '/projects/$projectId/plans/$planSlug'
@@ -246,6 +258,7 @@ export interface FileRouteTypes {
     | '/_app/'
     | '/_app/projects/$projectId'
     | '/_app/settings/$'
+    | '/_app/workstreams/$workstreamId'
     | '/_app/projects/$projectId/'
     | '/_app/projects/$projectId/chats/$chatId'
     | '/_app/projects/$projectId/plans/$planSlug'
@@ -307,6 +320,13 @@ declare module '@tanstack/react-router' {
       path: '/sandbox'
       fullPath: '/sandbox'
       preLoaderRoute: typeof AppSandboxRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/workstreams/$workstreamId': {
+      id: '/_app/workstreams/$workstreamId'
+      path: '/workstreams/$workstreamId'
+      fullPath: '/workstreams/$workstreamId'
+      preLoaderRoute: typeof AppWorkstreamsWorkstreamIdRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/settings/$': {
@@ -455,6 +475,7 @@ interface AppRouteChildren {
   AppSettingsRoute: typeof AppSettingsRouteWithChildren
   AppIndexRoute: typeof AppIndexRoute
   AppProjectsProjectIdRoute: typeof AppProjectsProjectIdRouteWithChildren
+  AppWorkstreamsWorkstreamIdRoute: typeof AppWorkstreamsWorkstreamIdRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -462,6 +483,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppSettingsRoute: AppSettingsRouteWithChildren,
   AppIndexRoute: AppIndexRoute,
   AppProjectsProjectIdRoute: AppProjectsProjectIdRouteWithChildren,
+  AppWorkstreamsWorkstreamIdRoute: AppWorkstreamsWorkstreamIdRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

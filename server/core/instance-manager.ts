@@ -43,6 +43,12 @@ import { findProjectIcon } from "#core/favicon-scanner.js";
 import { addMessageUsage } from "#core/message-usage.js";
 import { HtmlRenderImageError, inlineLocalImages } from "#core/html-render-images.js";
 import {
+  ArtifactService,
+  type ArtifactWriteInput,
+  type ArtifactWriteResult,
+} from "#core/artifact-service.js";
+import { ARTIFACT_EVENT, type ArtifactEventReference } from "#core/artifacts.js";
+import {
   HTML_RENDER_EVENT,
   injectHtmlRenderBootstrap,
   isHtmlRenderId,
@@ -265,13 +271,18 @@ import {
 import {
   buildSessionBootstrapContext,
   withRelayBootstrapBlock,
+  withoutRelayBootstrapBlock,
   CUSTOM_INSTRUCTIONS_BLOCK_KIND,
   getDelegationFromRuntimePayload,
   getSessionContextFromRuntimePayload,
   hasSessionBootstrapBlock,
   TASK_CONTEXT_BLOCK_KIND,
 } from "#core/session-context.js";
-import { buildWorkstreamContextBlock } from "#core/workstream-context.js";
+import {
+  WORKSTREAM_BLOCK_KIND,
+  buildWorkstreamContextBlock,
+  isUsableWorkstreamFolder,
+} from "#core/workstream-context.js";
 import {
   describeToolUse,
   describeToolDetail,
@@ -594,6 +605,8 @@ export interface InstanceManagerEvents {
   "projects:changed": [];
   /** Invalidate task queries for a project. */
   "tasks:changed": [projectId: string];
+  /** An artifact was written or moved; clients refetch artifact queries. */
+  "artifacts:changed": [artifactId: string];
   "provider_global_state:updated": [
     provider: import("#core/types.js").ProviderKind,
     state: import("#core/types.js").ProviderGlobalState,
@@ -1764,6 +1777,8 @@ export class InstanceManager extends EventEmitter {
    * has per provider. The one source for creation, discovery, and Settings.
    */
   readonly accounts: AccountStore;
+  /** Artifacts: named, versioned documents agents write (`plans/artifacts.md`). */
+  readonly artifacts: ArtifactService;
   /** Transcript roots seen at the last account change — a new one triggers a rescan. */
   private knownProviderRoots = new Set<string>();
   /**
@@ -1841,6 +1856,12 @@ export class InstanceManager extends EventEmitter {
       defaultLoginRoots: this.providerDirs,
     });
     this.accounts = new AccountStore(this.db, () => this.defaultLogins());
+    this.artifacts = new ArtifactService(this.db, join(dirname(config.dbPath), "artifacts"), {
+      getChat: (instanceId) =>
+        this.getInstance(instanceId) ?? this.getChatSummary(instanceId) ?? undefined,
+      accountIdOf: (chat) => this.normalizedAccountId(chat),
+      workstreamOf: (instanceId) => this.resolveWorkstream(instanceId),
+    });
     this.knownProviderRoots = this.collectProviderRootKeys();
     this.accounts.onChange(() => this.handleAccountsChanged());
     this.spinOffManager = new SpinOffManager(this.db, config.logger);
@@ -2455,13 +2476,119 @@ export class InstanceManager extends EventEmitter {
     if (!options || options.readOnly) return options;
     const workstream = this.resolveWorkstream(options.workstreamOf ?? options.instanceId);
     if (!workstream || workstream.status === "done") return options;
-    const block = buildWorkstreamContextBlock(workstream);
-    if (!block || !workstream.folderPath) return options;
+    const block = buildWorkstreamContextBlock(
+      workstream,
+      this.artifacts.listForWorkstream(workstream),
+    );
+    if (!block) return options;
+    // The folder is only given when it exists; artifacts alone add just the block.
+    const folder = isUsableWorkstreamFolder(workstream.folderPath)
+      ? workstream.folderPath
+      : undefined;
     return {
       ...options,
-      additionalDirectories: [workstream.folderPath],
+      ...(folder ? { additionalDirectories: [folder] } : {}),
       bootstrapContext: withRelayBootstrapBlock(options.bootstrapContext, block),
     };
+  }
+
+  /**
+   * A chat whose session started but was never sent anything: nothing to keep,
+   * so its session can be replaced to pick up changed context.
+   */
+  private isUnusedSession(instance: Instance): boolean {
+    return (
+      !instance.info.external &&
+      !instance.info.aside &&
+      !!instance.process &&
+      !instance.sessionId &&
+      !instance.info.sessionId &&
+      !instance.providerBinding?.providerSessionId &&
+      instance.info.status !== "processing" &&
+      !instance.process.isProcessing &&
+      (instance.pendingMessages?.length ?? 0) === 0 &&
+      !instance.history.some((entry) => entry.message.type === "user")
+    );
+  }
+
+  /**
+   * The Workstream reaches a session only when it starts, and a chat's session
+   * starts when the chat is created. So a chat that joins (or leaves) a
+   * Workstream before its first message restarts its unused session, giving
+   * the first turn the folder and context block. Chats with a conversation
+   * keep theirs; they pick the change up the next time their session starts.
+   * Returns true when the session was replaced.
+   */
+  async refreshUnusedSessionWorkstream(id: string): Promise<boolean> {
+    if (!this.instances.has(id)) return false;
+    return this.enqueueInstanceMutation(id, async (instance) => {
+      if (!this.isUnusedSession(instance)) return false;
+      const previous = instance.process;
+      const provider = instance.info.provider;
+      const bootstrapContext = withoutRelayBootstrapBlock(
+        instance.info.sessionContext?.bootstrap,
+        WORKSTREAM_BLOCK_KIND,
+      );
+      const proc = this.createProviderSession(
+        {
+          ...this.baseConfig,
+          workingDirectory: instance.actualCwd || instance.info.workingDirectory,
+          defaultRuntimeMode: instance.info.runtimeMode ?? this.baseConfig.defaultRuntimeMode,
+        },
+        {
+          provider,
+          model:
+            instance.info.preferredModel ??
+            (provider === "claude" && getSdkDiscoveredModels()?.length
+              ? undefined
+              : resolveProviderDefaultModelOption(
+                  provider,
+                  this.cachedDiscoveredModels(provider, instance.info.configDir),
+                )?.id),
+          runtimeMode: instance.info.runtimeMode,
+          modelOptions: instance.info.modelOptions,
+          bootstrapContext,
+          configDir: instance.info.configDir,
+          instanceId: id,
+        },
+      );
+      // Swap before closing: event handlers ignore a process that isn't current.
+      instance.process = proc;
+      const delivered = proc.bootstrapContext ?? bootstrapContext;
+      instance.info.sessionContext = delivered ? { bootstrap: delivered } : undefined;
+      const binding =
+        mergeProviderBinding(instance.providerBinding, proc.getRuntimeBinding()) ??
+        proc.getRuntimeBinding();
+      const { sessionContext: _stale, ...payload } = binding.runtimePayload ?? {};
+      instance.providerBinding = {
+        ...binding,
+        runtimePayload: delivered
+          ? { ...payload, sessionContext: { bootstrap: delivered } }
+          : payload,
+      };
+      this.wireProcessEvents(id, proc);
+      this.captureSessionId(id, instance, proc);
+      await Promise.resolve(previous?.close());
+      this.emitInstanceStatus(instance);
+      this.dbSave(instance);
+      this.baseConfig.logger.info(
+        `[InstanceManager] Restarted unused session of ${id} for its workstream change`,
+      );
+      return true;
+    }).catch((err) => {
+      if (this.isInstanceNotFoundError(err)) return false;
+      throw err;
+    });
+  }
+
+  /** `refreshUnusedSessionWorkstream` for every live chat of a Workstream. */
+  async refreshUnusedSessionsInWorkstream(workstreamId: string): Promise<number> {
+    let restarted = 0;
+    for (const id of Array.from(this.instances.keys())) {
+      if (this.resolveWorkstream(id)?.id !== workstreamId) continue;
+      if (await this.refreshUnusedSessionWorkstream(id)) restarted++;
+    }
+    return restarted;
   }
 
   // ===========================================================================
@@ -2501,10 +2628,7 @@ export class InstanceManager extends EventEmitter {
       listProjectChats: (projectId) => this.listProjectChats(projectId),
       getProject: (projectId) => this._projectManager.getProject(projectId) ?? undefined,
       getHistory: (instanceId) => this.getHistory(instanceId),
-      accountIdOf: (chat) => {
-        const id = chat.accountId || DEFAULT_ACCOUNT_ID;
-        return this.accounts.get(id) ? id : DEFAULT_ACCOUNT_ID;
-      },
+      accountIdOf: (chat) => this.normalizedAccountId(chat),
       listProviders: (accountId) => this.listOrchestrationProviders(accountId),
       delegateTask: (parentId, request) => this.delegateTask(parentId, request),
       getDelegatedTask: (taskId) => this.getDelegatedTask(taskId),
@@ -2518,7 +2642,89 @@ export class InstanceManager extends EventEmitter {
         this.waitForChatTurn(callerId, chatId, timeoutMs, signal),
       publishHtmlRender: (callerId, page) => this.publishHtmlRender(callerId, page),
       publishUiView: (callerId, view) => this.publishUiView(callerId, view),
+      writeArtifact: (callerId, input) => this.writeArtifact(callerId, input),
+      readArtifact: (callerId, ref, options) => this.artifacts.read(callerId, ref, options),
+      describeArtifact: (artifactId, accountId) => {
+        const artifact = this.artifacts.get(artifactId);
+        return artifact?.accountId === accountId ? artifact.description : undefined;
+      },
+      listArtifacts: (callerId, scope) => {
+        const workstream = this.resolveWorkstream(callerId);
+        return {
+          artifacts: this.artifacts.listForChat(callerId, scope),
+          ...(workstream ? { workstream: { id: workstream.id, name: workstream.name } } : {}),
+        };
+      },
     };
+  }
+
+  /** Move a chat-scoped artifact into a Workstream (UI action). */
+  moveArtifactToWorkstream(artifactId: string, workstream: Workstream): boolean {
+    const moved = this.artifacts.moveToWorkstream(artifactId, workstream);
+    if (moved) this.emit("artifacts:changed", artifactId);
+    return moved;
+  }
+
+  /**
+   * A chat joined a Workstream: its chat-scoped artifacts, and its delegated
+   * children's, follow it there.
+   */
+  moveChatArtifactsIntoWorkstream(instanceId: string, workstreamId: string): number {
+    const family = new Set([instanceId]);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const instance of this.instances.values()) {
+        const parent = instance.info.delegation?.parentInstanceId;
+        if (parent && family.has(parent) && !family.has(instance.info.id)) {
+          family.add(instance.info.id);
+          grew = true;
+        }
+      }
+    }
+    const moved = this.artifacts.followChatIntoWorkstream([...family], workstreamId);
+    if (moved > 0) this.emit("artifacts:changed", "*");
+    return moved;
+  }
+
+  /** A chat's owning account, normalized (unknown/absent → the default account). */
+  private normalizedAccountId(chat: Pick<InstanceInfo, "accountId">): string {
+    const id = chat.accountId || DEFAULT_ACCOUNT_ID;
+    return this.accounts.get(id) ? id : DEFAULT_ACCOUNT_ID;
+  }
+
+  // ===========================================================================
+  // Artifacts (`artifact_write`)
+  // ===========================================================================
+
+  /**
+   * Write an artifact version and show it in the writer's chat as an
+   * `artifact` system event, persisted like `html_render` so it replays for
+   * every provider (Codex calls MCP tools from inside code-mode scripts).
+   */
+  async writeArtifact(instanceId: string, input: ArtifactWriteInput): Promise<ArtifactWriteResult> {
+    if (!this.instances.has(instanceId)) throw new Error(`Unknown chat ${instanceId}`);
+    const result = await this.artifacts.write(instanceId, input);
+    const instance = this.instances.get(instanceId);
+    if (!instance) return result;
+    const reference: ArtifactEventReference = {
+      artifactId: result.artifact.id,
+      version: result.version,
+      title: result.artifact.title,
+      kind: result.artifact.kind,
+      ...(input.note ? { note: input.note } : {}),
+      ...(result.created ? { created: true } : {}),
+    };
+    const message: SystemEventMessage = {
+      type: "system_event",
+      event: ARTIFACT_EVENT,
+      instanceId,
+      payload: { ...reference },
+    };
+    this.pushHistory(instance, message);
+    this.db.insertSessionEvent(instanceId, Date.now(), ARTIFACT_EVENT, JSON.stringify(reference));
+    this.emit("instance:system_event", instanceId, message);
+    this.emit("artifacts:changed", result.artifact.id);
+    return result;
   }
 
   // ===========================================================================
@@ -4465,6 +4671,7 @@ export class InstanceManager extends EventEmitter {
       this.db.deleteManagedByInstanceId(instance.info.id);
       this.deleteInstanceTranscriptFiles(instance);
       rmSync(this.htmlRenderDir(instance.info.id), { recursive: true, force: true });
+      this.artifacts.deleteChatArtifacts(instance.info.id);
     } else {
       if (instance.sessionId) this.db.archive(instance.sessionId);
       this.db.archiveManaged(instance.info.id);

@@ -1,6 +1,6 @@
 # Workstreams
 
-Status (2026-11-16): phase 1 shipped (folders, chips, ⌘K). Phase 2 built in reduced scope: linked directory, README/STATUS context and folder access at session start, start a chat from a folder. Dropped by decision for now: backfill, automatic linking by folder access, skills from the folder, mid-session injection.
+Status (2026-12-04): phase 1 shipped (folders, chips, ⌘K). Phase 2 built in reduced scope: linked directory, README/STATUS context and folder access at session start, start a chat from a folder. Phase 3 (Workstream home) built, uncommitted: a page per Workstream, see below. Dropped by decision for now: backfill, automatic linking by folder access, skills from the folder, mid-session injection.
 
 ## Problem
 
@@ -80,9 +80,20 @@ Data model (idempotent create, no schema bump; don't reuse dormant `space_id`):
   - Spin-offs, provider switches inherit.
 - **Skills in the directory** (to verify): `impact-report` lives there and the model uses it unprompted. Does Claude load skills from an added directory's `.claude/skills/` (and on a mid-session grant)? Codex equivalent? Fallback: name the skills' location in the context block.
 
-## Phase 3 — Workstream home (only if still wanted)
+## Phase 3 — Workstream home (built 2026-12-04)
 
-Full page, read-only: `STATUS` rendered as the lead, README/DECISIONS/BACKLOG tabs, directory browser (Markdown rendered, HTML in a sandboxed frame), all chats newest-first with ticket ids where detectable (`LINK_SOURCES`), New chat button. Also mobile Home destinations. Decide after living with phases 1–2: the sidebar folder plus a link to the directory may be enough.
+Built as one page per Workstream at `/workstreams/:id` (account-scoped, outside `/projects/`), read-only toward the folder:
+
+- Header with the Workstream's actions and New chat; a meta line (active chats, "N need you", documents, folder path).
+- The folder's STATUS (else README) rendered as a clipped lead that opens in full.
+- One grid of the Workstream's artifacts and the folder's Markdown and HTML files, newest first, each tagged by source ("Artifact · v4", "Folder · tickets/"), plus a line naming the other top-level folder entries (`scripts/` (9 files), …).
+- The Workstream's chats, active first, done behind a disclosure; each row says what needs the user, else running, else the last message.
+- A document opens full-panel in place, with the state in the URL. Folder HTML runs in the `html_render` sandbox; only self-contained pages render fully (relative assets don't load).
+- Getting there: the sidebar folder's name (the chevron still expands it), the chat-header chip and the Projects-layout label line, ⌘K.
+- The agent context block now also lists the folder's documents (path and title, capped).
+- Fixed alongside: a chat that joins or leaves a Workstream before its first message restarts its unused session, so its first turn gets (or loses) the folder and block.
+
+Deviations from the original sketch: no README/DECISIONS/BACKLOG tabs (every document is a card instead), no full directory browser (only documents; other entries are named in one line), no ticket-id detection on chats, no mobile Home destinations, no "Open folder" (the desktop shell only opens paths inside Projects).
 
 Later, unscheduled: suggestions for untagged chats, "since your last turn" deltas, overlap warnings.
 

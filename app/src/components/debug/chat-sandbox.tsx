@@ -58,6 +58,12 @@ import { findRequestAgentId } from "@/lib/agents";
 import { AgentsPanel } from "@/components/chat/agents-panel";
 import { AGENT_SCENES } from "@/components/debug/agent-sandbox-fixtures";
 import { UI_RENDER_SCENES } from "@/components/debug/ui-render-sandbox-fixtures";
+import {
+  artifactSceneItems,
+  seedArtifactFixtures,
+} from "@/components/debug/artifact-sandbox-fixtures";
+import { ArtifactsSidecarPanel } from "@/components/artifacts/artifacts-sidecar-panel";
+import { useQueryClient } from "@tanstack/react-query";
 import { DelegationTabs } from "@/components/chat/delegation-tabs";
 import type { DelegationTab } from "@/lib/delegation";
 import type {
@@ -1150,6 +1156,8 @@ export function ChatSandbox() {
   const [agentItems, setAgentItems] = useState<Record<string, ChatItem[]>>({});
   const [agentRequest, setAgentRequest] = useState<ProviderRequest | null>(null);
   const [showAgentsPanel, setShowAgentsPanel] = useState(false);
+  const [showArtifactsPanel, setShowArtifactsPanel] = useState(false);
+  const queryClient = useQueryClient();
   const [familyTabs, setFamilyTabs] = useState<DelegationTab[]>([]);
   const [familyActiveId, setFamilyActiveId] = useState<string | null>(null);
   const [queuedItems, setQueuedItems] = useState<QueuedChatItem[]>([]);
@@ -1432,6 +1440,36 @@ export function ChatSandbox() {
               </div>
             </Section>
 
+            {/* Artifacts (cards, chips, the Artifacts tab) */}
+            <Section title="Artifacts">
+              <p className="mb-2 text-[0.6875rem] text-muted">
+                Cards and chips open the viewer. Markdown works offline; HTML pages need a server.
+              </p>
+              <div className="flex flex-col gap-1">
+                <ToggleRow
+                  label="Show Artifacts panel"
+                  checked={showArtifactsPanel}
+                  onChange={(value) => {
+                    seedArtifactFixtures(queryClient);
+                    setShowArtifactsPanel(value);
+                  }}
+                />
+                <button
+                  onClick={() => {
+                    seedArtifactFixtures(queryClient);
+                    setItems(artifactSceneItems());
+                    setShowArtifactsPanel(true);
+                  }}
+                  className="rounded-md border border-border/50 px-2.5 py-2 text-left transition-colors hover:border-border hover:bg-surface-hover"
+                >
+                  <div className="text-[0.75rem] font-medium text-text-bright">Artifact writes</div>
+                  <div className="mt-0.5 text-[0.6875rem] text-muted">
+                    Created and revised cards, chips in prose, a missing link
+                  </div>
+                </button>
+              </div>
+            </Section>
+
             {/* Delegated agents (cards + Agents sidecar prototype) */}
             <Section title="Delegated agents">
               <p className="mb-2 text-[0.6875rem] text-muted">
@@ -1551,6 +1589,13 @@ export function ChatSandbox() {
                 </ErrorBoundary>
               )}
             </div>
+            {showArtifactsPanel && (
+              <div className="flex w-[340px] shrink-0 flex-col overflow-hidden border-l border-border/70 bg-surface">
+                <ErrorBoundary name="Artifacts panel">
+                  <ArtifactsSidecarPanel instanceId="sandbox-instance" />
+                </ErrorBoundary>
+              </div>
+            )}
             {showAgentsPanel && agentsCount > 0 && (
               <div className="flex w-[320px] shrink-0 flex-col overflow-hidden border-l border-border/70 bg-surface">
                 <div className="shrink-0 border-b border-border/60 px-3 py-2 text-xs font-medium text-text-bright">

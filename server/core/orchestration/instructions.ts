@@ -39,6 +39,9 @@ export const RELAY_TOOL_NAMES = [
   "chat_wait",
   "html_render",
   "ui_render",
+  "artifact_write",
+  "artifact_read",
+  "artifact_list",
 ] as const;
 
 /** Link form agents use to refer to a chat; the UI resolves it to the live title. */
@@ -60,6 +63,8 @@ Before you send a reply, ask whether showing would beat telling. It usually does
 - **The user has to choose.** When seeing something would help them decide (screenshots, a comparison, numbers), show it next to the options: a \`ui_render\` \`actions\` or \`choice\`, or \`html_render\` above your question. Then end your turn; a click arrives as their next message. Keep your built-in question tool for plain questions that need no visuals.
 
 \`ui_render\` is Relay's own components; \`html_render\` is one self-contained HTML page for anything else, and for any diagram, table, or mockup the user asks for. Skip both when a short reply says it all. Never start a server or write a file just to show something. Asked for an image to post or use elsewhere: write a \`.png\` file instead.
+
+Output worth keeping (a report, dashboard, design doc) is an artifact: publish it with \`artifact_write\` (by path) and cite its \`relay://artifact/<id>\` link. Given an artifact link, read it with \`artifact_read\` before you answer about it.
 
 ### Other chats
 
@@ -89,4 +94,4 @@ export function withoutRelayMcpServer<T extends { name: string }>(
 
 /** Returned in the MCP `initialize` result; some clients surface it to the model. */
 export const RELAY_MCP_SERVER_INSTRUCTIONS =
-  "Relay tools. html_render shows screenshots, charts, diagrams, or mockups inline in this chat; ui_render shows native status views, tables, and choices, updatable in place. Use them when showing beats telling. Also: read and message other chats, and delegate tasks to child chats on any provider. After an async delegate_task, end your turn; completion wakes you. Refer to chats by their relay://chat/<id> link.";
+  "Relay tools. html_render shows screenshots, charts, diagrams, or mockups inline in this chat; ui_render shows native status views, tables, and choices, updatable in place. Use them when showing beats telling. artifact_write keeps a versioned HTML or Markdown document any chat can read by its relay://artifact/<id> link. Also: read and message other chats, and delegate tasks to child chats on any provider. After an async delegate_task, end your turn; completion wakes you. Refer to chats by their relay://chat/<id> link.";

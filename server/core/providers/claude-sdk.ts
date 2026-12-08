@@ -408,6 +408,19 @@ function toSdkEffort(effort: string | undefined): SDKOptions["effort"] {
  * don't inherit the aside's read-only guard, and messaging other chats would
  * leak the aside into them. Paired with canUseTool denying approvals.
  */
+/**
+ * Claude Code's own artifact tools (publish to claude.ai). Relay has its own
+ * Artifacts (`artifact_write` on Relay's MCP server), so Relay-managed
+ * sessions never get these: one meaning of the word. Names verified against
+ * CLI 2.1.332; unknown names are ignored by older CLIs.
+ */
+export const CLAUDE_NATIVE_ARTIFACT_TOOLS = [
+  "Artifact",
+  "ArtifactComments",
+  "ArtifactData",
+  "ArtifactCheck",
+];
+
 const READ_ONLY_DISALLOWED_TOOLS = [
   ...FILE_WRITE_TOOLS,
   "MultiEdit",
@@ -1489,6 +1502,10 @@ class ClaudeSdkSessionImpl extends EventEmitter implements ClaudeSdkSession {
       this._runtimeMode = "approval-required";
       sdkOptions.disallowedTools = [...READ_ONLY_DISALLOWED_TOOLS];
     }
+    sdkOptions.disallowedTools = [
+      ...(sdkOptions.disallowedTools ?? []),
+      ...CLAUDE_NATIVE_ARTIFACT_TOOLS,
+    ];
 
     if (this._runtimeMode === "plan") {
       sdkOptions.permissionMode = "plan";

@@ -15,7 +15,7 @@ import { getHtmlRenderHeight, setHtmlRenderHeight } from "@/lib/html-render-heig
 import { useTheme } from "@/stores/theme-store";
 
 /** Relay's live theme, resolved from the document, under the page-facing names. */
-function readHtmlRenderTheme(appearance: "light" | "dark"): HtmlRenderTheme {
+export function readHtmlRenderTheme(appearance: "light" | "dark"): HtmlRenderTheme {
   const style = getComputedStyle(document.documentElement);
   const variables: Record<string, string> = {};
   for (const [page, relay] of HTML_RENDER_THEME_TOKENS) {

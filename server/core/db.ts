@@ -15,6 +15,12 @@ import {
   type DefaultLogins,
 } from "#core/accounts.js";
 import {
+  isArtifactKind,
+  type ArtifactKind,
+  type ArtifactSummary,
+  type ArtifactVersionInfo,
+} from "#core/artifacts.js";
+import {
   DEFAULT_ACCOUNT_ID,
   type Account,
   type DelegatedTaskInfo,
@@ -42,6 +48,50 @@ function rowToWorkstream(row: Record<string, unknown>): Workstream {
     updatedAt: Number(row.updated_at),
   };
 }
+
+function rowToArtifact(row: Record<string, unknown>): ArtifactSummary {
+  const kind: ArtifactKind = isArtifactKind(row.kind) ? row.kind : "markdown";
+  return {
+    id: String(row.id),
+    accountId: String(row.account_id),
+    ...(typeof row.workstream_id === "string" && row.workstream_id
+      ? { workstreamId: row.workstream_id }
+      : {}),
+    instanceId: String(row.instance_id),
+    title: String(row.title),
+    kind,
+    ...(typeof row.description === "string" && row.description
+      ? { description: row.description }
+      : {}),
+    latestVersion: Number(row.latest_version),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+    ...(typeof row.updated_by === "string" && row.updated_by ? { updatedBy: row.updated_by } : {}),
+  };
+}
+
+function rowToArtifactVersion(row: Record<string, unknown>): ArtifactVersionInfo {
+  const text = (key: string) =>
+    typeof row[key] === "string" && row[key] ? { [key]: row[key] as string } : {};
+  return {
+    n: Number(row.n),
+    instanceId: String(row.instance_id),
+    ...text("provider"),
+    ...text("model"),
+    ...text("note"),
+    ...(typeof row.source_path === "string" && row.source_path
+      ? { sourcePath: row.source_path }
+      : {}),
+    bytes: Number(row.bytes),
+    createdAt: Number(row.created_at),
+  };
+}
+
+/** Artifact columns plus who wrote the latest version. */
+const ARTIFACT_SELECT = `SELECT a.*, (
+    SELECT v.instance_id FROM artifact_versions v
+    WHERE v.artifact_id = a.id AND v.n = a.latest_version
+  ) AS updated_by FROM artifacts a`;
 
 function asBindParams<T extends object>(value: T): SQLiteBindParams {
   return value as unknown as SQLiteBindParams;
@@ -923,6 +973,182 @@ export class SessionDB {
       CREATE INDEX IF NOT EXISTS idx_workstream_members_instance
         ON workstream_members(instance_id);
     `);
+
+    // Artifacts: named, versioned documents Relay owns (added without a
+    // schema-version bump). Every version is kept; the files live next to the
+    // DB under artifacts/<id>/. Never cascaded from the session tables.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS artifacts (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        workstream_id TEXT,
+        instance_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        description TEXT,
+        latest_version INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        archived_at INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS artifact_versions (
+        artifact_id TEXT NOT NULL,
+        n INTEGER NOT NULL,
+        instance_id TEXT NOT NULL,
+        provider TEXT,
+        model TEXT,
+        note TEXT,
+        source_path TEXT,
+        bytes INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (artifact_id, n)
+      );
+      CREATE INDEX IF NOT EXISTS idx_artifacts_account ON artifacts(account_id);
+      CREATE INDEX IF NOT EXISTS idx_artifacts_instance ON artifacts(instance_id);
+      CREATE INDEX IF NOT EXISTS idx_artifacts_workstream ON artifacts(workstream_id);
+    `);
+  }
+
+  // =========================================================================
+  // Artifacts
+  // =========================================================================
+
+  getArtifact(id: string): ArtifactSummary | null {
+    const row = this.db
+      .prepare(`${ARTIFACT_SELECT} WHERE a.id = ? AND a.archived_at IS NULL`)
+      .get(id) as Record<string, unknown> | undefined;
+    return row ? rowToArtifact(row) : null;
+  }
+
+  /** Every artifact of an account, most recently updated first. */
+  listArtifacts(accountId: string): ArtifactSummary[] {
+    const rows = this.db
+      .prepare(
+        `${ARTIFACT_SELECT} WHERE a.account_id = ? AND a.archived_at IS NULL
+         ORDER BY a.updated_at DESC, a.id ASC`,
+      )
+      .all(accountId) as Record<string, unknown>[];
+    return rows.map(rowToArtifact);
+  }
+
+  /** Artifacts whose creating chat is one of `instanceIds` (any account). */
+  listArtifactsByInstances(instanceIds: string[]): ArtifactSummary[] {
+    if (instanceIds.length === 0) return [];
+    const rows = this.db
+      .prepare(
+        `${ARTIFACT_SELECT} WHERE a.instance_id IN (${instanceIds.map(() => "?").join(", ")})
+         AND a.archived_at IS NULL ORDER BY a.updated_at DESC, a.id ASC`,
+      )
+      .all(...instanceIds) as Record<string, unknown>[];
+    return rows.map(rowToArtifact);
+  }
+
+  listArtifactVersions(artifactId: string): ArtifactVersionInfo[] {
+    const rows = this.db
+      .prepare("SELECT * FROM artifact_versions WHERE artifact_id = ? ORDER BY n ASC")
+      .all(artifactId) as Record<string, unknown>[];
+    return rows.map(rowToArtifactVersion);
+  }
+
+  /**
+   * Record a new version, creating the artifact on version 1. Fails when
+   * `version` isn't the next one (a concurrent writer got there first).
+   */
+  insertArtifactVersion(
+    artifact: Omit<ArtifactSummary, "latestVersion" | "updatedBy">,
+    version: ArtifactVersionInfo,
+  ): void {
+    this.withTransaction(() => {
+      const current = this.db
+        .prepare("SELECT latest_version FROM artifacts WHERE id = ?")
+        .get(artifact.id) as { latest_version?: number } | undefined;
+      const expected = (current?.latest_version ?? 0) + 1;
+      if (version.n !== expected) {
+        throw new Error(`Artifact ${artifact.id} is at version ${expected - 1}`);
+      }
+      if (!current) {
+        this.db
+          .prepare(
+            `INSERT INTO artifacts (id, account_id, workstream_id, instance_id, title, kind,
+               description, latest_version, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            artifact.id,
+            artifact.accountId,
+            artifact.workstreamId ?? null,
+            artifact.instanceId,
+            artifact.title,
+            artifact.kind,
+            artifact.description ?? null,
+            version.n,
+            artifact.createdAt,
+            artifact.updatedAt,
+          );
+      } else {
+        this.db
+          .prepare(
+            `UPDATE artifacts SET title = ?, description = ?, latest_version = ?, updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(
+            artifact.title,
+            artifact.description ?? null,
+            version.n,
+            artifact.updatedAt,
+            artifact.id,
+          );
+      }
+      this.db
+        .prepare(
+          `INSERT INTO artifact_versions (artifact_id, n, instance_id, provider, model, note,
+             source_path, bytes, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          artifact.id,
+          version.n,
+          version.instanceId,
+          version.provider ?? null,
+          version.model ?? null,
+          version.note ?? null,
+          version.sourcePath ?? null,
+          version.bytes,
+          version.createdAt,
+        );
+    });
+  }
+
+  /** Move an artifact into a Workstream (or back to its chat with `null`). */
+  setArtifactWorkstream(id: string, workstreamId: string | null): boolean {
+    const result = this.db
+      .prepare("UPDATE artifacts SET workstream_id = ? WHERE id = ?")
+      .run(workstreamId, id);
+    return Number(result.changes) > 0;
+  }
+
+  /** A chat joined a Workstream: its chat-scoped artifacts follow it there. */
+  moveChatArtifactsToWorkstream(instanceIds: string[], workstreamId: string): number {
+    if (instanceIds.length === 0) return 0;
+    const result = this.db
+      .prepare(
+        `UPDATE artifacts SET workstream_id = ?
+         WHERE workstream_id IS NULL AND instance_id IN (${instanceIds.map(() => "?").join(", ")})`,
+      )
+      .run(workstreamId, ...instanceIds);
+    return Number(result.changes);
+  }
+
+  /** Delete artifacts and all their versions. */
+  deleteArtifacts(ids: string[]): void {
+    if (ids.length === 0) return;
+    this.withTransaction(() => {
+      const placeholders = ids.map(() => "?").join(", ");
+      this.db
+        .prepare(`DELETE FROM artifact_versions WHERE artifact_id IN (${placeholders})`)
+        .run(...ids);
+      this.db.prepare(`DELETE FROM artifacts WHERE id IN (${placeholders})`).run(...ids);
+    });
   }
 
   listWorkstreams(accountId: string): Workstream[] {
@@ -3125,7 +3351,12 @@ ${buildSearchIndexSchemaSql()},
    * marks carry over. Search docs are rebuilt at startup.
    */
   importFromDatabase(sourcePath: string): DatabaseImportResult {
-    const result: DatabaseImportResult = { projects: 0, chats: 0, instanceIds: [] };
+    const result: DatabaseImportResult = {
+      projects: 0,
+      chats: 0,
+      instanceIds: [],
+      artifactIds: [],
+    };
     this.db.prepare("ATTACH DATABASE ? AS src").run(sourcePath);
     const columnsOf = (schema: "main" | "src", table: string): string[] =>
       (this.db.prepare(`PRAGMA ${schema}.table_info(${table})`).all() as Array<{ name?: string }>)
@@ -3250,6 +3481,39 @@ ${buildSearchIndexSchemaSql()},
              AND workstream_id IN (SELECT id FROM main.workstreams);`,
         );
       }
+      // Artifacts made in the imported chats, and those of their Workstreams.
+      const artifactColumns = shared("artifacts");
+      const versionColumns = shared("artifact_versions");
+      if (artifactColumns && versionColumns) {
+        const imported = this.db
+          .prepare(
+            `SELECT id FROM src.artifacts
+             WHERE id NOT IN (SELECT id FROM main.artifacts)
+               AND (instance_id IN (SELECT instance_id FROM temp.imported_chats)${
+                 memberColumns
+                   ? ` OR workstream_id IN (
+                   SELECT workstream_id FROM src.workstream_members
+                   WHERE instance_id IN (SELECT instance_id FROM temp.imported_chats))`
+                   : ""
+               })`,
+          )
+          .all() as Array<{ id: string }>;
+        for (const { id } of imported) {
+          this.db
+            .prepare(
+              `INSERT OR IGNORE INTO main.artifacts (${artifactColumns.join(", ")})
+               SELECT ${artifactColumns.join(", ")} FROM src.artifacts WHERE id = ?`,
+            )
+            .run(id);
+          this.db
+            .prepare(
+              `INSERT OR IGNORE INTO main.artifact_versions (${versionColumns.join(", ")})
+               SELECT ${versionColumns.join(", ")} FROM src.artifact_versions WHERE artifact_id = ?`,
+            )
+            .run(id);
+          result.artifactIds.push(id);
+        }
+      }
       // Pins and done marks the user set on terminal chats over there.
       const flags = new Set(columnsOf("src", "sessions"));
       if (flags.has("pinned") && flags.has("done_at")) {
@@ -3284,4 +3548,6 @@ export interface DatabaseImportResult {
   chats: number;
   /** The managed chats that were added. */
   instanceIds: string[];
+  /** The artifacts that were added (their files are copied by the caller). */
+  artifactIds: string[];
 }

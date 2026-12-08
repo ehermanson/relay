@@ -6,6 +6,7 @@
  */
 
 import type { HtmlRenderReference } from "@shared/html-render";
+import type { ArtifactEventReference } from "@shared/artifacts";
 import type { UiView } from "@shared/ui-render";
 import type { ActivityMessage } from "@shared/types";
 import type { LargeUserRenderMode } from "@/lib/message-rendering";
@@ -91,6 +92,13 @@ export interface HtmlRenderChatItem {
   timestamp?: number;
 }
 
+/** An artifact version an agent wrote (`artifact_write`): a compact card. */
+export interface ArtifactChatItem {
+  kind: "artifact";
+  artifact: ArtifactEventReference;
+  timestamp?: number;
+}
+
 /** A native view an agent showed with `ui_render`; updates replace `view` in place. */
 export interface UiRenderChatItem {
   kind: "ui-render";
@@ -141,6 +149,7 @@ export type ChatItem =
   | CompactBoundaryChatItem
   | ModelSwitchChatItem
   | HtmlRenderChatItem
+  | ArtifactChatItem
   | UiRenderChatItem
   | ThinkingBlockChatItem
   | ActivityGroupChatItem
@@ -202,6 +211,13 @@ export interface HtmlRenderRow {
   timestamp?: number;
 }
 
+export interface ArtifactRow {
+  id: string;
+  kind: "artifact";
+  artifact: ArtifactEventReference;
+  timestamp?: number;
+}
+
 export interface UiRenderRow {
   id: string;
   kind: "ui-render";
@@ -259,6 +275,7 @@ export type RenderRow =
   | CompactBoundaryRow
   | ModelSwitchRow
   | HtmlRenderRow
+  | ArtifactRow
   | UiRenderRow
   | ThinkingBlockRow
   | AgentCardRow

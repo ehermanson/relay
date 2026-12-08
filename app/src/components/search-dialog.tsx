@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { WorkstreamDot, WorkstreamLabel } from "@/components/workstreams/workstream-chip";
 import { useSidebarLayout } from "@/hooks/use-global-settings";
 import { useWorkstreams } from "@/hooks/use-workstreams";
+import { accountArtifactsQueryOptions } from "@/hooks/use-artifacts";
+import { useOpenArtifact } from "@/hooks/use-open-artifact";
+import { ArtifactKindIcon } from "@/components/artifacts/artifact-kind-icon";
 import { useWorkstreamUiStore } from "@/stores/workstream-ui-store";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -150,15 +153,27 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
           .filter((p) => !filterProjectId || p.id === filterProjectId)
           .filter((p) => p.name.toLowerCase().includes(localQuery))
           .slice(0, 3);
-  // Workstreams match the same way. Selecting one opens its sidebar folder,
-  // so they are offered only where folders exist (the Inbox layout).
+  // Workstreams match the same way. Selecting one opens its page.
   const workstreamMatches =
-    localQuery.length < 2 || !hasWorkstreamFolders || filterProjectId
+    localQuery.length < 2 || filterProjectId
       ? []
       : workstreams
           .filter((w) => w.status !== "done" && w.name.toLowerCase().includes(localQuery))
           .slice(0, 3);
-  const hasLocalMatches = projectMatches.length > 0 || workstreamMatches.length > 0;
+  // Artifacts match the same way, by title or description, in the active account.
+  const { data: accountArtifacts = [] } = useQuery({
+    ...accountArtifactsQueryOptions(account.accountIdParam),
+    enabled: open,
+  });
+  const openArtifactResult = useOpenArtifact();
+  const artifactMatches =
+    localQuery.length < 2 || filterProjectId
+      ? []
+      : accountArtifacts
+          .filter((a) => `${a.title}\n${a.description ?? ""}`.toLowerCase().includes(localQuery))
+          .slice(0, 5);
+  const hasLocalMatches =
+    projectMatches.length > 0 || workstreamMatches.length > 0 || artifactMatches.length > 0;
 
   const handleSelect = useCallback(
     (result: SearchResultItem) => {
@@ -280,7 +295,11 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
                     value={`workstream-${w.id}`}
                     onSelect={() => {
                       onOpenChange(false);
-                      revealWorkstream(w.id);
+                      if (hasWorkstreamFolders) revealWorkstream(w.id);
+                      navigate({
+                        to: "/workstreams/$workstreamId",
+                        params: { workstreamId: w.id },
+                      });
                     }}
                     className="!py-2 !px-3"
                   >
@@ -291,6 +310,36 @@ export function SearchDialog({ open, onOpenChange }: SearchDialogProps) {
                       <span className="truncate text-[0.8125rem] font-medium text-text-bright">
                         {w.name}
                       </span>
+                    </div>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )}
+            {artifactMatches.length > 0 && (
+              <CommandGroup heading="Artifacts">
+                {artifactMatches.map((a) => (
+                  <CommandItem
+                    key={`artifact-${a.id}`}
+                    value={`artifact-${a.id}`}
+                    onSelect={() => {
+                      onOpenChange(false);
+                      openArtifactResult(a);
+                    }}
+                    className="!py-2 !px-3"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <ArtifactKindIcon kind={a.kind} size={13} className="shrink-0 text-accent" />
+                      <span className="truncate text-[0.8125rem] font-medium text-text-bright">
+                        {a.title}
+                      </span>
+                      {a.workstreamId && workstreams.find((w) => w.id === a.workstreamId) && (
+                        <WorkstreamLabel
+                          workstream={workstreams.find((w) => w.id === a.workstreamId)!}
+                        />
+                      )}
+                      {a.description && (
+                        <span className="truncate text-[0.75rem] text-muted">{a.description}</span>
+                      )}
                     </div>
                   </CommandItem>
                 ))}
