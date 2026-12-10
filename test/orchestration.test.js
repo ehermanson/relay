@@ -136,6 +136,7 @@ describe("MCP protocol", () => {
     const acting = new Set([
       "delegate_task",
       "task_cancel",
+      "chat_create",
       "chat_send",
       "html_render",
       "ui_render",

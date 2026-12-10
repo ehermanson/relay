@@ -433,6 +433,7 @@ const READ_ONLY_DISALLOWED_TOOLS = [
   "AskUserQuestion",
   "mcp__relay__delegate_task",
   "mcp__relay__chat_send",
+  "mcp__relay__chat_create",
 ];
 
 // =============================================================================

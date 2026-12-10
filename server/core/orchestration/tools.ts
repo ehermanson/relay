@@ -16,6 +16,7 @@ import {
 import {
   lastAssistantText,
   parseRelayAgentMessage,
+  type CreateChatRequest,
   type DelegateTaskRequest,
 } from "#core/orchestration/delegation.js";
 import {
@@ -108,6 +109,15 @@ export interface OrchestrationHost {
   /** Start a child chat for a task. Throws `McpToolError` for expected refusals. */
   delegateTask(parentId: string, request: DelegateTaskRequest): Promise<DelegatedTaskInfo>;
   getDelegatedTask(taskId: string): DelegatedTaskInfo | undefined;
+  /**
+   * Start a new top-level chat (not a delegate) and send its first message.
+   * Throws `McpToolError` for refusals; a chat that was created but couldn't
+   * start comes back with `started: false`.
+   */
+  createChat(
+    callerId: string,
+    request: CreateChatRequest,
+  ): Promise<{ chat: InstanceInfo; started: boolean; error?: string }>;
   /**
    * Resolves when the task ends, or with its current state after `timeoutMs`
    * or on `signal` abort. A result returned to a live caller counts as delivered.
@@ -511,6 +521,87 @@ const taskCancel: Tool = {
       );
     }
     return summarizeTask(ctx.host.cancelDelegatedTask(task.id), ctx);
+  },
+};
+
+const chatCreate: Tool = {
+  name: "chat_create",
+  description:
+    "Start a brand-new chat in Relay, like the user's \"Spin off to new chat\": a top-level chat with its own place in the sidebar, not a delegated child. Use it when the user asks you to start, open, or spin off a chat for separate work they will follow and steer themselves. It never reports back to this chat (use delegate_task for work you need a result from). The new chat gets only `message` (plus a header linking back to this chat), so make it a complete, self-contained brief. It runs in this chat's account, in the project's main checkout (another project's with projectId; this chat's own checkout or worktree only with useCallerCheckout), on this chat's provider and model unless target says otherwise, and at this chat's runtime mode or narrower.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      message: {
+        type: "string",
+        description: "The new chat's first message: a complete, self-contained brief.",
+      },
+      title: {
+        type: "string",
+        description: "Short chat title. Defaults to the message's first line.",
+      },
+      projectId: {
+        type: "string",
+        description:
+          "Start it in another project of this account. Defaults to this chat's project.",
+      },
+      useCallerCheckout: {
+        type: "boolean",
+        description:
+          "Start in this chat's current checkout (its branch or worktree) instead of the project's main checkout. Only when the user wants the new chat to continue on this chat's branch.",
+      },
+      target: {
+        type: "object",
+        properties: {
+          provider: { type: "string", enum: PROVIDERS },
+          model: { type: "string", description: "A model id from relay_capabilities." },
+        },
+        additionalProperties: false,
+      },
+      runtimeMode: { type: "string", enum: RUNTIME_MODES },
+    },
+    required: ["message"],
+    additionalProperties: false,
+  },
+  annotations: {
+    title: "Start new chat",
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
+  async handler(args, ctx) {
+    requireCaller(ctx);
+    const message = optionalString(args, "message");
+    if (!message) throw new McpToolError("invalid_request", "message is required.");
+    const target = args.target === undefined || args.target === null ? {} : args.target;
+    if (typeof target !== "object" || Array.isArray(target)) {
+      throw new McpToolError("invalid_request", "target must be an object.");
+    }
+    const provider = optionalString(target as Record<string, unknown>, "provider");
+    if (provider !== undefined && !PROVIDERS.includes(provider as ProviderKind)) {
+      throw new McpToolError("provider_unavailable", `Unknown provider ${provider}.`);
+    }
+    const runtimeMode = optionalString(args, "runtimeMode");
+    if (runtimeMode !== undefined && !RUNTIME_MODES.includes(runtimeMode as ProviderRuntimeMode)) {
+      throw new McpToolError("invalid_request", `Unknown runtimeMode ${runtimeMode}.`);
+    }
+    const created = await ctx.host.createChat(ctx.callerId, {
+      message,
+      title: optionalString(args, "title"),
+      projectId: optionalString(args, "projectId"),
+      useCallerCheckout: args.useCallerCheckout === true,
+      provider: provider as ProviderKind | undefined,
+      model: optionalString(target as Record<string, unknown>, "model"),
+      runtimeMode: runtimeMode as ProviderRuntimeMode | undefined,
+    });
+    return {
+      chat: summarizeChat(created.chat, ctx.callerId),
+      started: created.started,
+      ...(created.error ? { error: created.error } : {}),
+      next: created.started
+        ? `Started. Give the user its link (${relayChatLink(created.chat.id)}). It won't report back; chat_read or chat_wait on it only if you need to know how it went.`
+        : "The chat was created but its first message couldn't be sent. Tell the user; they can open it and send the brief themselves.",
+    };
   },
 };
 
@@ -984,6 +1075,7 @@ export const RELAY_ORCHESTRATION_TOOLS: ReadonlyArray<Tool> = [
   delegateTask,
   taskStatus,
   taskCancel,
+  chatCreate,
   chatList,
   chatRead,
   chatSend,

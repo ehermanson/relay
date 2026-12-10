@@ -918,6 +918,146 @@ describe("delegated tasks", () => {
     };
   }
 
+  it("chat_create starts a top-level chat that never reports back", async () => {
+    const { manager, sessions, parent, repo, events } = setup();
+    manager.instances.get(parent.id).info.name = "Parser [v2]\nwork";
+    manager.db.insertWorkstream({
+      id: "ws1",
+      accountId: "default",
+      name: "Parser",
+      status: "active",
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    manager.db.setChatWorkstream(parent.id, "ws1", "manual", 1);
+    const call = mcpCaller(manager, parent.id);
+    const result = await call("chat_create", {
+      message: "Port the lexer to the new AST.\nDetails follow.",
+      target: { provider: "codex" },
+    });
+    assert.equal(result.started, true);
+    const chat = manager.getInstance(result.chat.id);
+    assert.equal(chat.provider, "codex");
+    assert.equal(chat.delegation, undefined);
+    assert.equal(chat.workingDirectory, repo);
+    assert.equal(chat.runtimeMode, "approval-required");
+    assert.equal(chat.name, "Port the lexer to the new AST.");
+    assert.equal(result.chat.link, `relay://chat/${chat.id}`);
+    assert.equal(manager.db.getChatWorkstream(chat.id)?.id, "ws1");
+    const sent = sessions.get(chat.id).sent;
+    assert.equal(sent.length, 1);
+    assert.equal(
+      sent[0],
+      `[Spun off from: Parser [v2 work]\n\nSource chat: relay://chat/${parent.id}\n\nPort the lexer to the new AST.\nDetails follow.`,
+    );
+    // Not a delegate: no card on the caller, and its turn end wakes nobody.
+    assert.equal(
+      events.agentUpdates.some(([id]) => id === parent.id),
+      false,
+    );
+    await endTurn(manager, sessions.get(chat.id), chat.id, "Done.");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(sessions.get(parent.id).sent.length, 0);
+  });
+
+  it("chat_create refuses broader modes, other accounts' projects and empty briefs", async () => {
+    const { manager, sessions, parent } = setup();
+    const call = mcpCaller(manager, parent.id);
+    const broader = await call("chat_create", { message: "x", runtimeMode: "full-access" });
+    assert.equal(broader.error.code, "mode_escalation_denied");
+    assert.equal((await call("chat_create", { message: "  " })).error.code, "invalid_request");
+    const missing = await call("chat_create", { message: "x", projectId: "nope" });
+    assert.equal(missing.error.code, "project_not_found");
+    assert.equal(sessions.size, 1);
+
+    const other = realpathSync(mkdtempSync(join(tmpdir(), "relay-chat-create-")));
+    cleanups.push(() => rmSync(other, { recursive: true, force: true }));
+    execFileSync("git", ["init", "-q", other]);
+    const project = manager.projectManager.addProject(other);
+
+    // A project that exists, but only in another account, reads as missing.
+    const work = manager.accounts.create(
+      { label: "Work", logins: { claude: { configDir: join(other, ".claude-work") } } },
+      { loginProviders: ["claude", "codex"] },
+    );
+    manager.projectManager.updateProject(project.id, { accountIds: [work.id] });
+    const foreign = await call("chat_create", { message: "x", projectId: project.id });
+    assert.equal(foreign.error.code, "project_not_found");
+    assert.equal(sessions.size, 1);
+
+    manager.projectManager.updateProject(project.id, { accountIds: null });
+    const elsewhere = await call("chat_create", { message: "Look here", projectId: project.id });
+    assert.equal(elsewhere.started, true);
+    assert.equal(manager.getInstance(elsewhere.chat.id).projectId, project.id);
+  });
+
+  it("chat_create starts in the project's main checkout unless asked for the caller's", async () => {
+    const { manager, sessions, parent, repo } = setup();
+    execFileSync("git", ["-C", repo, "commit", "-q", "--allow-empty", "-m", "init"]);
+    const worktree = `${repo}-wt`;
+    cleanups.push(() => rmSync(worktree, { recursive: true, force: true }));
+    execFileSync("git", ["-C", repo, "worktree", "add", "-q", worktree]);
+    const live = manager.instances.get(parent.id);
+    // The agent entered a worktree; its spawn cwd is still the main checkout.
+    live.info.gitInfo = { ...(live.info.gitInfo ?? {}), directory: worktree };
+    live.info.providerStatus = { effectiveModel: "claude-sonnet-5-5" };
+    const call = mcpCaller(manager, parent.id);
+
+    // Separate work: the project's main checkout, on the model the caller runs.
+    const separate = manager.getInstance(
+      (await call("chat_create", { message: "New work" })).chat.id,
+    );
+    assert.equal(separate.workingDirectory, repo);
+    assert.equal(separate.preferredModel, "claude-sonnet-5-5");
+
+    // Continuing on the caller's branch: its worktree, still the same project.
+    const cont = await call("chat_create", { message: "Continue", useCallerCheckout: true });
+    const continued = manager.getInstance(cont.chat.id);
+    assert.equal(continued.workingDirectory, worktree);
+    assert.equal(continued.projectId, parent.projectId);
+
+    // Spawned in a worktree: a separate chat still starts in the main checkout.
+    live.info.gitInfo = { ...live.info.gitInfo, directory: undefined };
+    live.actualCwd = worktree;
+    const fromSpawn = await call("chat_create", { message: "Elsewhere" });
+    assert.equal(manager.getInstance(fromSpawn.chat.id).workingDirectory, repo);
+
+    const mixed = await call("chat_create", {
+      message: "x",
+      projectId: "other",
+      useCallerCheckout: true,
+    });
+    assert.equal(mixed.error.code, "invalid_request");
+    assert.equal(sessions.size, 4);
+  });
+
+  it("chat_create refuses a read-only caller and a restart, and reports a failed first send", async () => {
+    const { manager, sessions, parent, repo } = setup();
+    const call = mcpCaller(manager, parent.id);
+
+    const live = manager.instances.get(parent.id);
+    live.actualCwd = join(repo, "gone");
+    assert.equal((await call("chat_create", { message: "x" })).error.code, "caller_not_active");
+    assert.equal(sessions.size, 1);
+    live.actualCwd = undefined;
+
+    manager.acceptingMessages = false;
+    assert.equal((await call("chat_create", { message: "x" })).error.code, "relay_restarting");
+    assert.equal(sessions.size, 1);
+    manager.acceptingMessages = true;
+
+    const send = manager.sendMessage.bind(manager);
+    manager.sendMessage = async () => {
+      throw new Error("boom");
+    };
+    const failed = await call("chat_create", { message: "x" });
+    manager.sendMessage = send;
+    assert.equal(failed.started, false);
+    assert.match(failed.error, /boom/);
+    assert.ok(manager.getInstance(failed.chat.id));
+    assert.equal(failed.chat.link, `relay://chat/${failed.chat.id}`);
+  });
+
   it("chat_send delivers an agent note to an idle chat; chat_wait returns its reply", async () => {
     const { manager, sessions, parent, repo, events } = setup();
     const other = manager.createInstance({

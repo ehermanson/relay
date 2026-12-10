@@ -347,7 +347,9 @@ import {
   agentInfoForTask,
   buildChatMessage,
   buildDelegatedChildNote,
+  buildSpinOffMessage,
   buildTaskWakeMessage,
+  type CreateChatRequest,
   DELEGATED_CHILD_BLOCK_KIND,
   type DelegateTaskRequest,
   exceedsRuntimeModeCeiling,
@@ -2631,6 +2633,7 @@ export class InstanceManager extends EventEmitter {
       accountIdOf: (chat) => this.normalizedAccountId(chat),
       listProviders: (accountId) => this.listOrchestrationProviders(accountId),
       delegateTask: (parentId, request) => this.delegateTask(parentId, request),
+      createChat: (callerId, request) => this.createChatForAgent(callerId, request),
       getDelegatedTask: (taskId) => this.getDelegatedTask(taskId),
       waitForDelegatedTask: (taskId, timeoutMs, signal) =>
         this.waitForDelegatedTask(taskId, timeoutMs, signal),
@@ -3137,40 +3140,11 @@ export class InstanceManager extends EventEmitter {
       throw new McpToolError("parent_not_active", errorMessage(err));
     }
 
-    const provider = request.provider ?? parent.info.provider;
-    const descriptor = this.getAvailableProviders().find((p) => p.provider === provider);
-    if (!descriptor) {
-      throw new McpToolError("provider_unavailable", `Provider ${provider} is not available.`);
-    }
-    const accountId = parent.info.accountId;
-    const login = this.accounts.resolveLogin(accountId, provider);
-    if (!login.available) {
-      throw new McpToolError(
-        "provider_unavailable_in_account",
-        `This account has no ${descriptor.label} login.`,
-      );
-    }
-    const sameProvider = provider === parent.info.provider;
-    let model = request.model ?? (sameProvider ? parent.info.preferredModel : undefined);
-    if (request.model) {
-      const models = await this.getProviderModels(provider, login.configDir).catch(() => []);
-      if (models.length > 0 && !models.some((m) => m.id === request.model)) {
-        throw new McpToolError(
-          "model_unavailable",
-          `${descriptor.label} doesn't offer model ${request.model}. Call relay_capabilities for the list.`,
-        );
-      }
-      model = request.model;
-    }
-    const offeredModes = Object.keys(
-      descriptor.capabilities.runtimeModes ?? {},
-    ) as ProviderRuntimeMode[];
-    const mode = resolveChildRuntimeMode(
-      parent.info.runtimeMode ?? this.baseConfig.defaultRuntimeMode,
-      request.runtimeMode,
-      offeredModes,
+    const { provider, model, modelOptions, runtimeMode } = await this.resolveAgentStartedChatTarget(
+      parent,
+      request,
     );
-    if (!mode.ok) throw new McpToolError(mode.code, mode.message);
+    const accountId = parent.info.accountId;
 
     // The delegate_task call is already in the parent's stream; let the
     // parent's queued events land so the card can anchor to it.
@@ -3191,8 +3165,8 @@ export class InstanceManager extends EventEmitter {
       child = this.createInstance({
         provider,
         model,
-        runtimeMode: mode.mode,
-        modelOptions: sameProvider ? parent.info.modelOptions : undefined,
+        runtimeMode,
+        modelOptions,
         workingDirectory: parent.actualCwd || parent.info.workingDirectory,
         accountId,
         name: title,
@@ -3234,6 +3208,156 @@ export class InstanceManager extends EventEmitter {
       });
     }
     return this.db.getDelegatedTask(record.id) ?? record;
+  }
+
+  /**
+   * Provider, model and runtime mode for a chat an agent starts (a delegate or
+   * a `chat_create` spin-off): the caller's provider and model unless asked
+   * otherwise, in the caller's account, never with more access than it has.
+   */
+  private async resolveAgentStartedChatTarget(
+    caller: Instance,
+    request: { provider?: ProviderKind; model?: string; runtimeMode?: ProviderRuntimeMode },
+  ): Promise<{
+    provider: ProviderKind;
+    model: string | undefined;
+    modelOptions: ProviderModelOptions | undefined;
+    runtimeMode: ProviderRuntimeMode;
+  }> {
+    const provider = request.provider ?? caller.info.provider;
+    const descriptor = this.getAvailableProviders().find((p) => p.provider === provider);
+    if (!descriptor) {
+      throw new McpToolError("provider_unavailable", `Provider ${provider} is not available.`);
+    }
+    const login = this.accounts.resolveLogin(caller.info.accountId, provider);
+    if (!login.available) {
+      throw new McpToolError(
+        "provider_unavailable_in_account",
+        `This account has no ${descriptor.label} login.`,
+      );
+    }
+    const sameProvider = provider === caller.info.provider;
+    let model = request.model ?? (sameProvider ? caller.info.preferredModel : undefined);
+    if (request.model) {
+      const models = await this.getProviderModels(provider, login.configDir).catch(() => []);
+      if (models.length > 0 && !models.some((m) => m.id === request.model)) {
+        throw new McpToolError(
+          "model_unavailable",
+          `${descriptor.label} doesn't offer model ${request.model}. Call relay_capabilities for the list.`,
+        );
+      }
+      model = request.model;
+    }
+    const offeredModes = Object.keys(
+      descriptor.capabilities.runtimeModes ?? {},
+    ) as ProviderRuntimeMode[];
+    const mode = resolveChildRuntimeMode(
+      caller.info.runtimeMode ?? this.baseConfig.defaultRuntimeMode,
+      request.runtimeMode,
+      offeredModes,
+    );
+    if (!mode.ok) throw new McpToolError(mode.code, mode.message);
+    return {
+      provider,
+      model,
+      modelOptions: sameProvider ? caller.info.modelOptions : undefined,
+      runtimeMode: mode.mode,
+    };
+  }
+
+  // ===========================================================================
+  // Agent-started chats (`chat_create`)
+  // ===========================================================================
+
+  /**
+   * Start a new top-level chat for `callerId`, like the UI's spin-off: an
+   * ordinary chat with its own nav row, not a delegate. It has no parent, so
+   * it never wakes the caller and no cascade reaches it. Same account; the
+   * caller's checkout or another project's directory; the caller's Workstream
+   * (they span projects). The first message is sent at once.
+   */
+  async createChatForAgent(
+    callerId: string,
+    request: CreateChatRequest,
+  ): Promise<{ chat: InstanceInfo; started: boolean; error?: string }> {
+    const caller = this.instances.get(callerId);
+    if (!caller || caller.info.external) {
+      throw new McpToolError("caller_not_active", "This chat can't start chats right now.");
+    }
+    try {
+      this.assertChatWritable(caller);
+    } catch (err) {
+      throw new McpToolError("caller_not_active", errorMessage(err));
+    }
+    const accountId = this.normalizedAccountId(caller.info);
+    const otherProject = !!request.projectId && request.projectId !== caller.info.projectId;
+    if (otherProject && request.useCallerCheckout) {
+      throw new McpToolError(
+        "invalid_request",
+        "useCallerCheckout and another projectId can't be combined.",
+      );
+    }
+    let workingDirectory: string;
+    if (otherProject) {
+      const project = this._projectManager.getProject(request.projectId!);
+      const members = project?.accountIds?.length ? project.accountIds : [DEFAULT_ACCOUNT_ID];
+      if (!project || !members.includes(accountId)) {
+        throw new McpToolError(
+          "project_not_found",
+          `No project ${request.projectId} in this account.`,
+        );
+      }
+      workingDirectory = project.directory;
+    } else if (request.useCallerCheckout) {
+      // Continue on the caller's branch: where it works now, including a
+      // worktree its agent entered.
+      workingDirectory = this.getGitDirectory(callerId) || this.runnableCwd(caller);
+    } else {
+      // Separate work starts in the project's main checkout, not in whatever
+      // worktree the caller was spawned in or moved into.
+      const home = caller.info.projectId
+        ? this._projectManager.getProject(caller.info.projectId)?.directory
+        : undefined;
+      workingDirectory = home && existsSync(home) ? home : this.runnableCwd(caller);
+    }
+    const target = await this.resolveAgentStartedChatTarget(caller, request);
+    const { provider, modelOptions, runtimeMode } = target;
+    // "This chat's model" means the one it runs, even when it never picked
+    // one: another project's default must not swap it out.
+    const model =
+      target.model ??
+      (provider === caller.info.provider
+        ? (caller.info.providerStatus?.effectiveModel ?? caller.info.stats?.model)
+        : undefined);
+    const workstream = this.resolveWorkstream(callerId);
+    // createInstance's own guard throws a plain Error; keep the typed code.
+    if (!this.acceptingMessages) {
+      throw new McpToolError("relay_restarting", "Relay is restarting; try again shortly.");
+    }
+    let chat: InstanceInfo;
+    try {
+      chat = this.createInstance({
+        provider,
+        model,
+        runtimeMode,
+        modelOptions,
+        workingDirectory,
+        accountId: caller.info.accountId,
+        name: request.title?.trim() || titleFromTask(request.message),
+        ...(workstream && workstream.status !== "done" ? { workstreamId: workstream.id } : {}),
+      });
+    } catch (err) {
+      throw this.toDelegationError(err);
+    }
+    this.baseConfig.logger.info(
+      `[InstanceManager] Chat ${callerId} started ${provider} chat ${chat.id}`,
+    );
+    try {
+      await this.sendMessage(chat.id, buildSpinOffMessage(caller.info, request.message));
+    } catch (err) {
+      return { chat: this.getInstance(chat.id) ?? chat, started: false, error: errorMessage(err) };
+    }
+    return { chat: this.getInstance(chat.id) ?? chat, started: true };
   }
 
   getDelegatedTask(taskId: string): DelegatedTaskRecord | undefined {

@@ -33,6 +33,7 @@ export const RELAY_TOOL_NAMES = [
   "delegate_task",
   "task_status",
   "task_cancel",
+  "chat_create",
   "chat_list",
   "chat_read",
   "chat_send",
@@ -73,6 +74,7 @@ Output worth keeping (a report, dashboard, design doc) is an artifact: publish i
 - Call \`relay_capabilities\` once before your first delegation. If the provider or model you need is unavailable, say so; never silently fall back to another one.
 - A child sees only its \`task\`, so write a complete, self-contained brief.
 - After an async \`delegate_task\`, end your turn: completion wakes you with the result. Never poll, sleep, or watch for it. Cancel delegates you no longer need with \`task_cancel\`. If delegation fails with \`capacity\`, report it rather than retrying.
+- When the user asks you to start, open, or spin off a new chat, use \`chat_create\`: a top-level chat they follow themselves, which never reports back. Give them its link.
 - \`chat_list\` lists the project's chats; \`chat_read\` reads one chat's conversation. Given a chat link or id, read it before you answer about it.
 - \`chat_send\` messages another chat (a follow-up for a child, or a chat the user pointed you to); then \`chat_wait\` returns its reply. Message other chats only when the user or your task calls for it, and never answer a chat that is waiting on its user. Messaging a finished delegate reopens its task; its reply comes back as a task update unless you \`chat_wait\` for it.
 - Refer to a chat by its \`link\` (\`relay://chat/<id>\`), verbatim — never by title or bare id.
@@ -94,4 +96,4 @@ export function withoutRelayMcpServer<T extends { name: string }>(
 
 /** Returned in the MCP `initialize` result; some clients surface it to the model. */
 export const RELAY_MCP_SERVER_INSTRUCTIONS =
-  "Relay tools. html_render shows screenshots, charts, diagrams, or mockups inline in this chat; ui_render shows native status views, tables, and choices, updatable in place. Use them when showing beats telling. artifact_write keeps a versioned HTML or Markdown document any chat can read by its relay://artifact/<id> link. Also: read and message other chats, and delegate tasks to child chats on any provider. After an async delegate_task, end your turn; completion wakes you. Refer to chats by their relay://chat/<id> link.";
+  "Relay tools. html_render shows screenshots, charts, diagrams, or mockups inline in this chat; ui_render shows native status views, tables, and choices, updatable in place. Use them when showing beats telling. artifact_write keeps a versioned HTML or Markdown document any chat can read by its relay://artifact/<id> link. Also: read and message other chats, start new chats (chat_create), and delegate tasks to child chats on any provider. After an async delegate_task, end your turn; completion wakes you. Refer to chats by their relay://chat/<id> link.";

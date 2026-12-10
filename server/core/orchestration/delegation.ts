@@ -234,6 +234,40 @@ export interface DelegateTaskRequest {
   clientRequestId?: string;
 }
 
+/** `chat_create`: a new top-level chat an agent starts, like the UI's spin-off. */
+export interface CreateChatRequest {
+  message: string;
+  title?: string;
+  /** Another project in the caller's account; defaults to the caller's project. */
+  projectId?: string;
+  /**
+   * Start in the caller's current checkout (including a worktree it moved
+   * into) instead of the project's main checkout.
+   */
+  useCallerCheckout?: boolean;
+  provider?: ProviderKind;
+  model?: string;
+  runtimeMode?: ProviderRuntimeMode;
+}
+
+/**
+ * The new chat's first message: the spin-off header the UI already renders as
+ * a "Spun off from" card, then the source chat's link (so the new chat can
+ * `chat_read` it), then the brief.
+ */
+export function buildSpinOffMessage(
+  source: { id: string; name?: string },
+  message: string,
+): string {
+  // The UI's header pattern ends at the first `]`, and the header is one line.
+  const name =
+    (source.name ?? "")
+      .replace(/[\]\r\n]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim() || "another chat";
+  return `[Spun off from: ${name}]\n\nSource chat: ${relayChatLink(source.id)}\n\n${message.trim()}`;
+}
+
 /** A short chat title from a task's first line. */
 export function titleFromTask(task: string): string {
   const line = task.trim().split("\n")[0]?.trim() ?? "";
