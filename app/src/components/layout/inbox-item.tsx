@@ -50,8 +50,8 @@ function resolveModelLabel(entry: InboxEntry): string | null {
  *
  * Collapses what used to be two columns (status dot / terminal glyph, then a
  * folder icon beside the project name) into one, so a row carries one glyph
- * per line instead of stacking three on the first. Quiet rows — stopped and
- * already read — desaturate so live and unread chats are the only color in
+ * per line instead of stacking three on the first. Quiet rows — not working,
+ * not failed, already read — desaturate so live and unread chats are the only color in
  * the column; hover and selection restore the favicon, so the row you're
  * pointing at or reading always shows its true colors.
  */
@@ -73,7 +73,10 @@ export function InboxAvatar({
 }) {
   const { instance } = entry;
   const status = deriveInstanceStatusPresentation(instance);
-  const isLive = instance.status !== "stopped";
+  // Color means "look here": working, failed, or a reply you haven't seen.
+  // An idle chat you've already read is quiet even while its process is warm —
+  // a live process is an implementation detail, not news.
+  const isLive = status.variant === "active" || status.variant === "error";
   const quiet = !isLive && !unread && !isActive;
   const badgeColor = unread || isLive ? dotClassToTextColor(status.dotClass) : "text-muted/50";
   const pulse = status.dotClass.includes("animate-pulse-dot") ? "animate-pulse-dot" : "";

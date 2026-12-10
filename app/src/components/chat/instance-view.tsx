@@ -209,12 +209,25 @@ export function InstanceView({
     return () => setInstanceId(null);
   }, [id, setInstanceId]);
 
-  // Mark as read after a dwell threshold — quick click-throughs don't count
+  // Mark as read after a dwell threshold — quick click-throughs don't count.
+  // Re-marks when activity lands while the chat is on screen, so a turn that
+  // ends while you watch it doesn't come back as unread once you leave.
+  const viewedActivityAt = resolvedInstance?.lastActivityAt;
   useEffect(() => {
     if (!id) return;
-    const timer = setTimeout(() => markRead(id), 1500);
-    return () => clearTimeout(timer);
-  }, [id, markRead]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      clearTimeout(timer);
+      if (document.visibilityState !== "visible") return;
+      timer = setTimeout(() => markRead(id), 1500);
+    };
+    schedule();
+    document.addEventListener("visibilitychange", schedule);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", schedule);
+    };
+  }, [id, viewedActivityAt, markRead]);
 
   useEffect(() => {
     setSelectedReviewInstanceId(null);
