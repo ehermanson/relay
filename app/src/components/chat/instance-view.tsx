@@ -11,6 +11,7 @@ import { InstanceViewShell } from "@/components/chat/instance-view-shell";
 import { useWSMethods, useWSState } from "@/context/websocket-context";
 import { useOutbox } from "@/context/outbox-context";
 import type { OutboxAttachment } from "@/lib/outbox-store";
+import { closeChatPopout, isPopoutFor } from "@/hooks/use-chat-popouts";
 import { useInstanceMessages } from "@/hooks/use-instance-messages";
 import { useProviderModels } from "@/hooks/use-provider-models";
 import { useConnectionBanner } from "@/hooks/use-connection-banner";
@@ -281,14 +282,17 @@ export function InstanceView({
     if (
       isConnected &&
       !isSyncing &&
-      instances.length > 0 &&
+      // A pop-out closes even when its chat was the last one there was.
+      (instances.length > 0 || isPopoutFor(id)) &&
       id &&
       !resolvedInstance &&
       !isFetchingSummary &&
       hasFetchedSummary &&
       summaryInstance === null
     ) {
-      navigate({ to: "/", replace: true });
+      // A pop-out holds only this chat: with the chat gone, so is the window.
+      if (isPopoutFor(id)) closeChatPopout(id);
+      else navigate({ to: "/", replace: true });
     }
   }, [
     compact,
@@ -958,10 +962,12 @@ export function InstanceView({
     actions: {
       navigateToSplitPicker: () => navigate({ search: { split: "pick" } }),
       navigateAfterDelete: () =>
-        navigate({
-          to: "/projects/$projectId",
-          params: { projectId: getInstanceProjectRouteId(resolvedInstance) },
-        }),
+        isPopoutFor(resolvedInstance.id)
+          ? closeChatPopout(resolvedInstance.id)
+          : navigate({
+              to: "/projects/$projectId",
+              params: { projectId: getInstanceProjectRouteId(resolvedInstance) },
+            }),
       sendRemoveInstance: () => send({ type: "remove_instance", instanceId: resolvedInstance.id }),
       handleRename: (name: string) =>
         send({ type: "rename_instance", instanceId: resolvedInstance.id, name }),

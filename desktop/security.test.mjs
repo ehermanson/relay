@@ -38,3 +38,21 @@ test("the trusted renderer can copy text but cannot read clipboard or request me
     assert.equal(allowedPermission(permission, origin, origin), false);
   assert.equal(allowedPermission("clipboard-sanitized-write", "https://evil.test", origin), false);
 });
+
+test("pop-outs hold one chat route and nothing else", async () => {
+  const { popoutChat, applicationPath } = await import("./security.mjs");
+  assert.deepEqual(popoutChat("/projects/p/chats/c?split=d#x"), {
+    path: "/projects/p/chats/c",
+    chatId: "c",
+  });
+  for (const path of [
+    "/projects/p",
+    "/projects/p/chats",
+    "/projects/p/chats/c/extra",
+    "/settings",
+    "/api/file?path=/projects/p/chats/c",
+    "//evil.test/projects/p/chats/c",
+  ])
+    assert.equal(popoutChat(path), null);
+  assert.equal(applicationPath("/workstreams/w?doc=a.md"), "/workstreams/w?doc=a.md");
+});

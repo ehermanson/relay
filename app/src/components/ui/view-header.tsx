@@ -10,6 +10,7 @@ import { ProjectBreadcrumb } from "./project-breadcrumb";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useLayoutStore } from "@/stores/layout-store";
 import { formatTokens } from "@/lib/utils";
+import { getPopoutPath } from "@/lib/desktop";
 import "./view-header.css";
 
 // ── Container ────────────────────────────────────────────────────────
@@ -42,6 +43,9 @@ export function ViewHeader({ children, className, style }: ViewHeaderProps) {
 export function SidebarToggle() {
   const isMobile = useMediaQuery("(max-width: 768px)");
   const { setMobileSidebarOpen, sidebarCollapsed, toggleSidebar } = useLayoutStore();
+  // A pop-out window has no sidebar; on macOS the header still has to clear
+  // the traffic lights, which this spacer does (see index.css).
+  if (getPopoutPath()) return <div aria-hidden className="popout-titlebar-spacer" />;
   if (!isMobile) {
     if (!sidebarCollapsed) return null;
     return (

@@ -422,6 +422,15 @@ html.relay-desktop[data-desktop-platform="darwin"] .desktop-window-header {
 html.relay-desktop[data-desktop-platform="darwin"]:not(.desktop-fullscreen) .sidebar-show-toggle {
   margin-left: 68px;
 }
+.popout-titlebar-spacer {
+  display: none;
+}
+html.relay-desktop[data-desktop-platform="darwin"]:not(.desktop-fullscreen)
+  .popout-titlebar-spacer {
+  display: block;
+  width: 56px;
+  flex-shrink: 0;
+}
 @container sidebar (max-width: 280px) {
   html.relay-desktop[data-desktop-platform="darwin"] .sidebar-header .sidebar-logo-text {
     display: none;

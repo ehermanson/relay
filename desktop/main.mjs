@@ -27,6 +27,7 @@ import {
   chatPath,
   applicationPath,
   allowedPermission,
+  popoutChat,
 } from "./security.mjs";
 import {
   DEFAULT_PREFERENCES,
@@ -119,7 +120,21 @@ const owned = () => connection.mode === "local";
 // Reveal/Open act on this computer's files and stay local-mode only.
 const canChooseFolders = () => owned() || isLoopbackOrigin(connection.url);
 const liveWindows = () => [...windows].filter((item) => !item.isDestroyed());
-const focusedWindow = () => BrowserWindow.getFocusedWindow() || window;
+// Pop-out windows each hold one chat, keyed by chat id. They are never the
+// primary window: app commands, the tray and deep links go to a full window.
+const popouts = new Map();
+const popoutChats = new WeakMap();
+const loadedWindows = new WeakSet();
+let popoutSize = { width: 820, height: 780 };
+const fullWindows = () => liveWindows().filter((item) => !popoutChats.has(item));
+const focusedWindow = () => {
+  const focused = BrowserWindow.getFocusedWindow();
+  return focused && !popoutChats.has(focused) ? focused : window;
+};
+function broadcastPopouts() {
+  const chatIds = [...popouts.keys()];
+  for (const target of liveWindows()) target.webContents.send("desktop:popouts", chatIds);
+}
 function saveState() {
   const state = JSON.stringify({
     preferences,
@@ -140,15 +155,28 @@ function saveState() {
   return saveQueue;
 }
 function show(path, target = window) {
-  if (!target || target.isDestroyed()) return;
+  if (!target || target.isDestroyed()) {
+    // Only pop-outs are open: showing Relay means opening a full window again.
+    if (target === window && origin && !quitting && !installing)
+      void createWindow(path || "/").catch(() => {});
+    return;
+  }
   if (target.isMinimized()) target.restore();
   target.show();
   target.focus();
   if (path) target.webContents.send("desktop:navigate", applicationPath(path) || "/");
 }
 function command(value) {
+  // With only pop-outs open this starts a full window; it gets the command
+  // once its page has loaded (the preload holds it until the app listens).
   show(undefined, focusedWindow());
-  focusedWindow()?.webContents.send("desktop:command", value);
+  const target = focusedWindow();
+  if (!target || target.isDestroyed()) return;
+  const send = () => {
+    if (!target.isDestroyed()) target.webContents.send("desktop:command", value);
+  };
+  if (loadedWindows.has(target)) send();
+  else target.webContents.once("did-finish-load", send);
 }
 function trusted(event) {
   const owner = liveWindows().find((item) => event.sender === item.webContents);
@@ -515,13 +543,52 @@ function contextMenu(target, params) {
   }
   if (template.length) Menu.buildFromTemplate(template).popup({ window: target });
 }
-async function createWindow(path = "/") {
+function popoutBounds(source) {
+  const area = screen.getDisplayMatching(
+    source?.getBounds() ?? bounds ?? screen.getPrimaryDisplay().workArea,
+  ).workArea;
+  const width = Math.min(popoutSize.width, area.width);
+  const height = Math.min(popoutSize.height, area.height);
+  const from = source?.getBounds();
+  const x = from
+    ? from.x + Math.round((from.width - width) / 2) + 32
+    : area.x + (area.width - width) / 2;
+  const y = from
+    ? from.y + Math.round((from.height - height) / 2) + 32
+    : area.y + (area.height - height) / 2;
+  return {
+    width,
+    height,
+    x: Math.round(Math.min(Math.max(x, area.x), area.x + area.width - width)),
+    y: Math.round(Math.min(Math.max(y, area.y), area.y + area.height - height)),
+  };
+}
+/** Opens a chat in its own window, or raises the one it is already in. */
+async function popOut(value, source) {
+  const chat = popoutChat(value);
+  if (!chat) throw new Error("Only a chat can pop out into its own window");
+  const existing = popouts.get(chat.chatId);
+  if (existing && !existing.isDestroyed()) {
+    show(undefined, existing);
+    return;
+  }
+  await createWindow(chat.path, { popout: chat, source });
+}
+/** Closes a chat's pop-out; with `path`, shows that chat in a full window. */
+function returnPopout(chatId, path) {
+  // Show first: if the pop-out is the last window, closing it first would quit.
+  if (path) show(path);
+  const target = popouts.get(chatId);
+  if (target && !target.isDestroyed()) target.destroy();
+}
+async function createWindow(path = "/", { popout, source } = {}) {
   path = applicationPath(path);
   if (!path) throw new Error("Only Relay screens can open in a native window");
   const target = new BrowserWindow({
-    ...restoreBounds(bounds, screen.getAllDisplays()),
-    minWidth: 800,
-    minHeight: 600,
+    ...(popout ? popoutBounds(source) : restoreBounds(bounds, screen.getAllDisplays())),
+    // Wider than the 768px phone breakpoint, so a pop-out keeps the desktop layout.
+    minWidth: popout ? 780 : 800,
+    minHeight: popout ? 480 : 600,
     show: false,
     title: "Relay",
     ...(process.platform !== "darwin" && { icon: appIcon }),
@@ -549,11 +616,12 @@ async function createWindow(path = "/") {
         `--relay-attached=${!owned()}`,
         `--relay-choose-folders=${canChooseFolders()}`,
         `--relay-sharing=${!owned() || localServer.share}`,
+        ...(popout ? [`--relay-popout=${popout.path}`] : []),
       ],
     },
   });
   const rememberPath = () => {
-    if (switchingConnection) return;
+    if (switchingConnection || popout) return;
     const current = target.webContents.getURL();
     if (isLocalURL(current, origin)) lastPath = applicationPath(new URL(current).pathname) || "/";
   };
@@ -561,7 +629,11 @@ async function createWindow(path = "/") {
   target.webContents.on("did-navigate-in-page", rememberPath);
   target.on("focus", rememberPath);
   windows.add(target);
-  if (!window || window.isDestroyed()) window = target;
+  if (popout) {
+    popouts.set(popout.chatId, target);
+    popoutChats.set(target, popout.chatId);
+    broadcastPopouts();
+  } else if (!window || window.isDestroyed()) window = target;
   target.webContents.on("console-message", (details) => {
     if (details.level === "error") console.error("Renderer:", details.message);
   });
@@ -607,24 +679,29 @@ async function createWindow(path = "/") {
   target.on("leave-full-screen", () => target.webContents.send("desktop:fullscreen", false));
   // In-place reloads (backend recovery) re-run the preload, which initializes
   // fullscreen as false; push the real state after every load.
-  target.webContents.on("did-finish-load", () =>
-    target.webContents.send("desktop:fullscreen", target.isFullScreen()),
-  );
+  target.webContents.on("did-finish-load", () => {
+    loadedWindows.add(target);
+    target.webContents.send("desktop:fullscreen", target.isFullScreen());
+  });
   let geometryTimer;
   const saveGeometry = () => {
     clearTimeout(geometryTimer);
     geometryTimer = setTimeout(() => {
-      if (!target.isDestroyed() && !target.isFullScreen() && !target.isMinimized()) {
-        bounds = target.getNormalBounds();
-        void saveState();
+      if (target.isDestroyed() || target.isFullScreen() || target.isMinimized()) return;
+      if (popout) {
+        const { width, height } = target.getNormalBounds();
+        popoutSize = { width, height };
+        return;
       }
+      bounds = target.getNormalBounds();
+      void saveState();
     }, 300);
   };
   target.on("resize", saveGeometry);
   target.on("move", saveGeometry);
   target.on("close", (event) => {
     if (quitting || installing) return;
-    if (preferences.closeToTray && liveWindows().length === 1) {
+    if (!popout && preferences.closeToTray && fullWindows().length === 1) {
       event.preventDefault();
       bounds = target.getNormalBounds();
       void saveState();
@@ -634,7 +711,11 @@ async function createWindow(path = "/") {
   target.on("closed", () => {
     clearTimeout(geometryTimer);
     windows.delete(target);
-    if (window === target) window = liveWindows()[0];
+    if (popout && popouts.get(popout.chatId) === target) {
+      popouts.delete(popout.chatId);
+      broadcastPopouts();
+    }
+    if (window === target) window = fullWindows()[0];
     if (!quitting && !installing && !windows.size && !preferences.closeToTray) app.quit();
   });
   target.once("ready-to-show", () => {
@@ -893,6 +974,20 @@ function registerIPC() {
   handle("desktop:reveal", (_target, path) => reveal(path));
   handle("desktop:open", (_target, path) => open(path));
   handle("desktop:new-window", (_target, path) => createWindow(chatPath(path)).then(() => {}));
+  handle("desktop:popouts", () => [...popouts.keys()]);
+  // Links followed inside a pop-out open in a full window; the pop-out keeps its chat.
+  handle("desktop:show", (_target, path) => {
+    const destination = applicationPath(path);
+    if (!destination) throw new Error("Only Relay screens can open in a native window");
+    show(destination);
+  });
+  handle("desktop:pop-out", (target, path) => popOut(path, target));
+  handle("desktop:return-popout", (_target, chatId, path) => {
+    if (typeof chatId !== "string") throw new Error("Invalid chat");
+    const destination = path === undefined ? undefined : popoutChat(path)?.path;
+    if (path !== undefined && !destination) throw new Error("Only a chat can return");
+    returnPopout(chatId, destination);
+  });
   handle("desktop:notify", (_target, value) => {
     if (
       !preferences.notifications ||
@@ -1223,7 +1318,7 @@ async function start() {
 function deepLink(value) {
   const path = deepLinkPath(value);
   if (!path) return;
-  if (window) show(path);
+  if (window || popouts.size) show(path);
   else pendingPath = path;
 }
 app.on("open-url", (event, url) => {
@@ -1244,9 +1339,9 @@ else {
     argv.forEach(deepLink);
     show();
   });
-  app.on("activate", () => {
+  app.on("activate", (_event, hasVisibleWindows) => {
     if (window) show();
-    else if (origin) void createWindow("/");
+    else if (origin && !hasVisibleWindows) void createWindow("/");
   });
   app.on("window-all-closed", () => {
     if (!installing && !preferences.closeToTray) app.quit();

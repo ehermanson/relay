@@ -44,7 +44,11 @@ export interface RelayDesktop {
     localFiles?: boolean;
     /** The native folder chooser applies: local mode, or attached to a server on this computer. */
     chooseFolders?: boolean;
+    /** Chats can pop out into their own windows. */
+    popouts?: boolean;
   };
+  /** In a pop-out window, the chat route it holds; null in a full window. */
+  popout?: string | null;
   getConnection(): Promise<DesktopConnection>;
   setConnection(connection: {
     mode: "local" | "existing";
@@ -60,6 +64,14 @@ export interface RelayDesktop {
   revealPath(path: string): Promise<void>;
   openPath(path: string): Promise<void>;
   newWindow(path?: string): Promise<void>;
+  /** Opens a chat route in its own window, or raises the window it is already in. */
+  popOut?(path: string): Promise<void>;
+  /** Closes a chat's pop-out; with `path`, shows that chat in a full window. */
+  returnPopout?(chatId: string, path?: string): Promise<void>;
+  /** Shows a Relay route in a full window (never a pop-out). */
+  showInMainWindow?(path: string): Promise<void>;
+  getPopouts?(): Promise<string[]>;
+  onPopouts?(callback: (chatIds: string[]) => void): () => void;
   onNavigate(callback: (path: string) => void): () => void;
   chooseDirectory(): Promise<string | null>;
   setBadge(count: number): Promise<void>;
@@ -81,4 +93,9 @@ export function getDesktop(): RelayDesktop | undefined {
 /** Older shells only report `localFiles`; newer ones also allow a localhost-attached server. */
 export function canChooseFolders(desktop: RelayDesktop | undefined): desktop is RelayDesktop {
   return Boolean(desktop?.capabilities?.chooseFolders ?? desktop?.capabilities?.localFiles);
+}
+
+/** The chat route this window holds when it is a pop-out. */
+export function getPopoutPath(): string | null {
+  return getDesktop()?.popout ?? null;
 }

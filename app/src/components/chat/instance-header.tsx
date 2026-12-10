@@ -19,9 +19,11 @@ import {
   MessageCircleCode,
   MessageCircleQuestion,
   Pencil,
+  PictureInPicture2,
   ScrollText,
   Shapes,
   Trash2,
+  Undo2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { copyChatLink } from "@/lib/copy-chat-link";
@@ -47,6 +49,13 @@ import {
 } from "../../lib/api";
 import { deriveInstanceStatusPresentation, getChatBranch } from "../../lib/utils";
 import { useRepoStatus } from "@/hooks/use-repo-status";
+import {
+  canPopOutChats,
+  isPopoutFor,
+  popOutChat,
+  returnChatToMainWindow,
+  usePoppedOutChats,
+} from "@/hooks/use-chat-popouts";
 import type { InstanceInfo, ProviderKind, ProviderNotice, SessionStats } from "@shared/types";
 import type { SidecarTab } from "./sidecar";
 
@@ -454,6 +463,7 @@ export function InstanceHeader({
   const reroutedModel = instance.providerStatus?.effectiveModel;
   const rerouteSource = instance.providerStatus?.reroutedFromModel;
 
+  const poppedOutChats = usePoppedOutChats();
   const queryClient = useQueryClient();
   const invalidateGitStatus = useCallback(
     () => queryClient.invalidateQueries({ queryKey: ["instance-git-status", instance.id] }),
@@ -609,6 +619,9 @@ export function InstanceHeader({
     }
   };
 
+  const inPopout = isPopoutFor(instance.id);
+  const poppedOut = poppedOutChats.has(instance.id);
+  const canPopOut = canPopOutChats();
   const moreMenu = (
     <Menu.Root>
       <Menu.Trigger className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-muted transition-all duration-150 hover:bg-surface-hover hover:text-text sm:h-7 sm:w-7 sm:rounded-md">
@@ -625,6 +638,20 @@ export function InstanceHeader({
           <Copy size={13} strokeWidth={2} className="text-muted" />
           Copy chat ID
         </Menu.Item>
+        {inPopout || poppedOut ? (
+          <Menu.Item onClick={() => returnChatToMainWindow(instance)}>
+            <Undo2 size={13} strokeWidth={2} className="text-muted" />
+            Return to main window
+          </Menu.Item>
+        ) : (
+          canPopOut &&
+          !isMobile && (
+            <Menu.Item onClick={() => popOutChat(instance)}>
+              <PictureInPicture2 size={13} strokeWidth={2} className="text-muted" />
+              Pop out into window
+            </Menu.Item>
+          )
+        )}
         {onOpenAside && (canStartAside || asideCount > 0) && (
           <Menu.Item onClick={onOpenAside}>
             <MessageCircleQuestion size={13} strokeWidth={2} className="text-muted" />

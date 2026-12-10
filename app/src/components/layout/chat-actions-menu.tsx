@@ -8,12 +8,30 @@
  */
 
 import { useNavigate } from "@tanstack/react-router";
-import { Check, Columns2, Copy, GitMerge, Pencil, Pin, PinOff, Trash2, Undo2 } from "lucide-react";
+import {
+  AppWindow,
+  Check,
+  Columns2,
+  Copy,
+  GitMerge,
+  Pencil,
+  PictureInPicture2,
+  Pin,
+  PinOff,
+  Trash2,
+  Undo2,
+} from "lucide-react";
 import { Menu } from "@/components/ui/menu";
 import { useSidebarActions } from "@/context/sidebar-actions-context";
 import { useSidebarLayout } from "@/hooks/use-global-settings";
 import { isChatDone } from "@/lib/utils";
 import { copyChatLink } from "@/lib/copy-chat-link";
+import {
+  canPopOutChats,
+  popOutChat,
+  returnChatToMainWindow,
+  usePoppedOutChats,
+} from "@/hooks/use-chat-popouts";
 import { ChatWorkstreamSubmenu } from "@/components/workstreams/chat-workstream-submenu";
 import type { InstanceInfo } from "@shared/types";
 
@@ -40,7 +58,9 @@ export function ChatActionsMenuContent({
   const showMarkDone = useSidebarLayout() === "inbox";
 
   const canMerge = !!instance.gitBranch && !!instance.hasChanges;
-  const canSplit = !!activeChatId && activeChatId !== instance.id;
+  const poppedOut = usePoppedOutChats().has(instance.id);
+  const canSplit = !!activeChatId && activeChatId !== instance.id && !poppedOut;
+  const canPopOut = canPopOutChats();
   const deleteDisabled = instance.external === true && instance.status !== "stopped";
 
   const stop = (fn: () => void) => (event: React.MouseEvent) => {
@@ -83,6 +103,24 @@ export function ChatActionsMenuContent({
           Merge to main
         </Menu.Item>
       )}
+      {canPopOut &&
+        (poppedOut ? (
+          <>
+            <Menu.Item onClick={stop(() => popOutChat(instance))}>
+              <AppWindow size={13} strokeWidth={2} className="text-muted" />
+              Show window
+            </Menu.Item>
+            <Menu.Item onClick={stop(() => returnChatToMainWindow(instance))}>
+              <Undo2 size={13} strokeWidth={2} className="text-muted" />
+              Return to main window
+            </Menu.Item>
+          </>
+        ) : (
+          <Menu.Item onClick={stop(() => popOutChat(instance))}>
+            <PictureInPicture2 size={13} strokeWidth={2} className="text-muted" />
+            Pop out into window
+          </Menu.Item>
+        ))}
       {canSplit && (
         <Menu.Item onClick={stop(() => navigate({ search: { split: instance.id } }))}>
           <Columns2 size={13} strokeWidth={2} className="text-muted" />

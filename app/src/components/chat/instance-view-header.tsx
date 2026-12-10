@@ -1,5 +1,6 @@
 import { InstanceHeader } from "@/components/chat/instance-header";
 import { useInstanceViewContext } from "@/components/chat/instance-view-context";
+import { getPopoutPath } from "@/lib/desktop";
 
 export function InstanceViewHeader() {
   const { shared, actions } = useInstanceViewContext();
@@ -32,7 +33,7 @@ export function InstanceViewHeader() {
       onOpenDebug={() => actions.setShowDebugPaste(true)}
       onDelete={() => actions.setConfirmDelete(true)}
       onOpenMobileSidecar={() => actions.setSidecarMobileOpen(true)}
-      onSplit={actions.navigateToSplitPicker}
+      onSplit={getPopoutPath() ? undefined : actions.navigateToSplitPicker}
       onRename={actions.handleRename}
       onToggleTerminal={actions.handleToggleTerminal}
       terminalOpen={shared.showTerminalPanel || shared.isTerminalCollapsed}

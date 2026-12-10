@@ -6,6 +6,8 @@ import { ProviderLogo } from "@/components/ui/provider-logo";
 import { useActiveAccount } from "@/hooks/use-active-account";
 import { chatBelongsToAccount } from "@/lib/account-scope";
 import { InstanceView } from "@/components/chat/instance-view";
+import { PoppedOutChat } from "@/components/chat/popped-out-chat";
+import { usePoppedOutChats } from "@/hooks/use-chat-popouts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ResizableHandle } from "@/components/ui/resizable-handle";
@@ -197,6 +199,7 @@ export function SplitChatView({ splitId }: SplitChatViewProps) {
     : instances;
 
   const primaryInstance = instances.find((i) => i.id === primaryId);
+  const poppedOut = usePoppedOutChats();
   const resolvedSplitId = splitId && splitId !== "pick" ? splitId : null;
   const secondaryInstance = resolvedSplitId
     ? instances.find((i) => i.id === resolvedSplitId)
@@ -240,7 +243,11 @@ export function SplitChatView({ splitId }: SplitChatViewProps) {
         <Panel defaultSize="50" minSize="30">
           <div className="flex h-full flex-col overflow-hidden">
             <PaneHeader instance={primaryInstance} />
-            <InstanceView instanceId={primaryId} compact />
+            {poppedOut.has(primaryId!) ? (
+              <PoppedOutChat chatId={primaryId!} projectId={projectId!} compact />
+            ) : (
+              <InstanceView instanceId={primaryId} compact />
+            )}
           </div>
         </Panel>
         <ResizableHandle />
@@ -248,7 +255,11 @@ export function SplitChatView({ splitId }: SplitChatViewProps) {
           {resolvedSplitId ? (
             <div className="flex h-full flex-col overflow-hidden border-l border-border/30">
               <PaneHeader instance={secondaryInstance ?? undefined} onClose={closeSplit} />
-              <InstanceView instanceId={resolvedSplitId} compact />
+              {poppedOut.has(resolvedSplitId) ? (
+                <PoppedOutChat chatId={resolvedSplitId} projectId={projectId!} compact />
+              ) : (
+                <InstanceView instanceId={resolvedSplitId} compact />
+              )}
             </div>
           ) : (
             <SessionPicker

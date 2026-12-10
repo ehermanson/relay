@@ -1,10 +1,11 @@
 import { useEffect } from "react";
-import { getDesktop } from "@/lib/desktop";
+import { getDesktop, getPopoutPath } from "@/lib/desktop";
 import { createFileRoute, useParams, useRouter } from "@tanstack/react-router";
 import { AlertTriangle, RotateCcw } from "lucide-react";
 import { WebSocketProvider } from "../context/websocket-context";
 import { OutboxProvider } from "../context/outbox-context";
 import { AppLayout } from "../components/layout/app-layout";
+import { PopoutLayout } from "../components/layout/popout-layout";
 import { ProcessLimitDialog } from "../components/process-limit-dialog";
 import { ActionToastProvider } from "@/context/action-toast-context";
 import { useTerminalPendingToasts } from "../hooks/use-terminal-pending-toasts";
@@ -33,9 +34,16 @@ function AppLayoutWithToasts() {
   const { chatId } = useParams({ strict: false }) as { chatId?: string };
   useTerminalPendingToasts(chatId);
   useTerminalScopes();
-  useTurnEndToasts(chatId);
   usePushPresence(chatId);
   useDesktopAttention();
+  // A pop-out holds one chat for its whole life; the full window it came
+  // from keeps the app-wide surfaces (sidebar, turn-end toasts, dialogs).
+  const popoutPath = getPopoutPath();
+  return popoutPath ? <PopoutLayout path={popoutPath} /> : <FullWindowLayout chatId={chatId} />;
+}
+
+function FullWindowLayout({ chatId }: { chatId?: string }) {
+  useTurnEndToasts(chatId);
   return <AppLayout />;
 }
 

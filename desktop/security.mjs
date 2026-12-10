@@ -37,10 +37,31 @@ export function applicationPath(value) {
     const url = new URL(value, "http://relay.invalid");
     if (
       url.origin !== "http://relay.invalid" ||
-      !/^\/(?:projects(?:\/|$)|settings(?:\/|$)|login\/?$|sandbox\/?$|$)/.test(url.pathname)
+      !/^\/(?:projects(?:\/|$)|workstreams(?:\/|$)|settings(?:\/|$)|login\/?$|sandbox\/?$|$)/.test(
+        url.pathname,
+      )
     )
       return null;
     return url.pathname + url.search + url.hash;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A pop-out window holds exactly one chat. Returns that chat's route (no
+ * search or hash) and its id, or null when the path is not a chat.
+ */
+export function popoutChat(value) {
+  const path = applicationPath(value);
+  if (!path) return null;
+  const match = /^\/projects\/([^/?#]+)\/chats\/([^/?#]+)\/?(?:[?#]|$)/.exec(path);
+  if (!match) return null;
+  try {
+    return {
+      path: `/projects/${match[1]}/chats/${match[2]}`,
+      chatId: decodeURIComponent(match[2]),
+    };
   } catch {
     return null;
   }

@@ -81,22 +81,7 @@ export function AppLayout() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isMobile, mobileSidebarOpen, setMobileSidebarOpen]);
 
-  const toaster = (
-    <Toaster
-      position="bottom-right"
-      theme={theme}
-      toastOptions={{
-        style: {
-          fontFamily: "var(--font-sans)",
-          background: "var(--color-glass)",
-          border: "1px solid var(--color-glass-border)",
-          color: "var(--color-text)",
-          backdropFilter: "blur(20px) saturate(1.4)",
-          WebkitBackdropFilter: "blur(20px) saturate(1.4)",
-        },
-      }}
-    />
-  );
+  const toaster = <AppToaster />;
 
   if (!providersLoading && providers.length === 0) {
     return (
@@ -202,5 +187,25 @@ export function AppLayout() {
       <SettingsDialog />
       <ProviderUpdateNotification />
     </>
+  );
+}
+
+export function AppToaster() {
+  const { theme } = useTheme();
+  return (
+    <Toaster
+      position="bottom-right"
+      theme={theme}
+      toastOptions={{
+        style: {
+          fontFamily: "var(--font-sans)",
+          background: "var(--color-glass)",
+          border: "1px solid var(--color-glass-border)",
+          color: "var(--color-text)",
+          backdropFilter: "blur(20px) saturate(1.4)",
+          WebkitBackdropFilter: "blur(20px) saturate(1.4)",
+        },
+      }}
+    />
   );
 }
