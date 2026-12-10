@@ -1,14 +1,24 @@
 /**
  * A single chat row in the inbox sidebar.
  *
- * Three lines: project + recency, the chat title, then the context needed to
- * tell chats apart once projects are no longer grouping them (branch,
- * provider, model).
+ * Three lines: project + recency, the chat title, then either what changed
+ * (a request waiting on you, an error, work in progress, an unread reply) or,
+ * when nothing did, the context needed to tell chats apart once projects are
+ * no longer grouping them (branch, provider, model). Rows with news also get
+ * a bold title, so they stand apart from chats you've already read.
  */
 
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { GitBranch, MoreVertical, Pin, Terminal } from "lucide-react";
+import {
+  AlertCircle,
+  GitBranch,
+  Loader2,
+  MoreVertical,
+  Pin,
+  Terminal,
+  XCircle,
+} from "lucide-react";
 import { Menu } from "@/components/ui/menu";
 import { Badge } from "@/components/ui/badge";
 import { ProjectAvatar } from "@/components/ui/project-avatar";
@@ -29,7 +39,7 @@ import {
   getChatSortTimestamp,
 } from "@/lib/utils";
 import { useUnreadStore, selectHasUnread } from "@/stores/unread-store";
-import type { InboxEntry } from "@/lib/inbox";
+import { getChatRowStatus, type ChatRowStatus, type InboxEntry } from "@/lib/inbox";
 
 /**
  * The model this chat is actually running, preferring what the provider last
@@ -46,7 +56,8 @@ function resolveModelLabel(entry: InboxEntry): string | null {
 
 /**
  * The row's single identity + status anchor: the project's favicon with a
- * status badge on its corner.
+ * terminal badge on its corner for external chats. Managed chats carry no
+ * badge: their status is spelled out on the row's status line.
  *
  * Collapses what used to be two columns (status dot / terminal glyph, then a
  * folder icon beside the project name) into one, so a row carries one glyph
@@ -102,13 +113,7 @@ export function InboxAvatar({
             strokeWidth={2.5}
             className={`absolute -bottom-1 -right-1 rounded-[2px] bg-surface ${badgeColor} ${pulse}`}
           />
-        ) : (
-          (isLive || unread) && (
-            <span
-              className={`absolute -bottom-0.5 -right-0.5 h-[7px] w-[7px] rounded-full ring-2 ring-surface ${status.dotClass}`}
-            />
-          )
-        )}
+        ) : null}
       </span>
     </Tooltip>
   );
@@ -161,6 +166,7 @@ export function InboxItem({ entry, isActive, activeChatId, hideWorkstream }: Inb
   };
 
   const unread = useUnreadStore((s) => selectHasUnread(s, instance.id, instance.lastActivityAt));
+  const rowStatus = getChatRowStatus(instance, unread);
   const recencyAt = getChatSortTimestamp(instance);
   const modelLabel = resolveModelLabel(entry);
   const branch = getChatBranch(instance);
@@ -204,7 +210,11 @@ export function InboxItem({ entry, isActive, activeChatId, hideWorkstream }: Inb
           <div className="mt-1 flex min-w-0 items-center gap-1.5">
             <div
               className={`min-w-0 truncate text-[0.8125rem] leading-snug ${
-                isActive ? "font-semibold text-accent" : "font-medium text-text"
+                isActive
+                  ? "font-semibold text-accent"
+                  : rowStatus
+                    ? "font-semibold text-text-bright"
+                    : "font-medium text-text/80"
               }`}
             >
               {instance.name}
@@ -221,8 +231,9 @@ export function InboxItem({ entry, isActive, activeChatId, hideWorkstream }: Inb
           </div>
         )}
 
-        {/* Line 3 — branch, provider, model, status */}
-        {!editing && (
+        {/* Line 3 — what changed, or branch · provider · model when nothing did */}
+        {!editing && rowStatus && <ChatStatusLine status={rowStatus} />}
+        {!editing && !rowStatus && (
           <div className="mt-1 flex min-w-0 items-center gap-1 text-[0.6875rem] leading-tight text-muted/70">
             {branch && (
               <>
@@ -251,7 +262,9 @@ export function InboxItem({ entry, isActive, activeChatId, hideWorkstream }: Inb
         <span className="sidebar-slot-has-menu absolute bottom-2.5 right-2.5 top-2.5 flex w-10 items-start justify-end">
           {recencyAt > 0 && (
             <span
-              className={`sidebar-timestamp-fade text-[0.625rem] leading-none text-muted/50 transition-opacity duration-150 group-hover:opacity-0${
+              className={`sidebar-timestamp-fade text-[0.625rem] leading-none ${
+                rowStatus?.kind === "unread" ? "font-semibold text-accent" : "text-muted/50"
+              } transition-opacity duration-150 group-hover:opacity-0${
                 menuOpen ? " !opacity-0" : ""
               }`}
             >
@@ -291,5 +304,39 @@ export function InboxItem({ entry, isActive, activeChatId, hideWorkstream }: Inb
         </span>
       )}
     </Link>
+  );
+}
+
+const STATUS_TONE: Record<ChatRowStatus["kind"], string> = {
+  attention: "text-warning",
+  error: "text-error",
+  working: "text-text",
+  unread: "text-accent",
+};
+
+/** Line 3 when something changed: an icon and a word for it, in its tone. */
+function ChatStatusLine({ status }: { status: ChatRowStatus }) {
+  const tone = STATUS_TONE[status.kind];
+  return (
+    <div className="mt-1 flex min-w-0 items-center gap-1 text-[0.6875rem] leading-tight">
+      {status.kind === "attention" && (
+        <AlertCircle size={10} strokeWidth={2.5} className={`shrink-0 ${tone}`} />
+      )}
+      {status.kind === "error" && (
+        <XCircle size={10} strokeWidth={2.5} className={`shrink-0 ${tone}`} />
+      )}
+      {status.kind === "working" && (
+        <Loader2 size={10} strokeWidth={2.5} className={`shrink-0 animate-spin ${tone}`} />
+      )}
+      {status.kind === "unread" && (
+        <span className="h-[6px] w-[6px] shrink-0 rounded-full bg-accent" aria-hidden />
+      )}
+      <span className={`shrink-0 ${tone} ${status.kind === "working" ? "" : "font-semibold"}`}>
+        {status.label}
+      </span>
+      {status.kind === "unread" && status.preview && (
+        <span className="min-w-0 truncate text-muted/70">· {status.preview}</span>
+      )}
+    </div>
   );
 }

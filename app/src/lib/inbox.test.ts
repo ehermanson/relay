@@ -4,6 +4,7 @@ import {
   buildInboxProjectOptions,
   capInboxEntries,
   filterInboxEntries,
+  getChatRowStatus,
   isInboxEntryCurrent,
   partitionInboxEntries,
   selectStaleInboxEntries,
@@ -214,5 +215,44 @@ describe("buildInboxProjectOptions", () => {
 
     expect(options.map((o) => o.dbId)).toEqual(["uuid-a", "uuid-b", undefined]);
     expect(options.map((o) => o.name)).toEqual(["alpha", "beta", "gamma"]);
+  });
+});
+
+describe("getChatRowStatus", () => {
+  it("is quiet for an idle chat you've read, even with a warm process", () => {
+    expect(getChatRowStatus(chat({ id: "a", status: "idle" }), false)).toBeNull();
+  });
+
+  it("puts what waits on you ahead of everything else", () => {
+    const c = chat({ id: "a", status: "processing", pendingPlan: { content: "p" } as never });
+    expect(getChatRowStatus(c, true)).toEqual({ kind: "attention", label: "Plan needs approval" });
+  });
+
+  it("ignores pending requests on a stopped chat", () => {
+    const c = chat({ id: "a", pendingTool: { name: "Bash" } as never });
+    expect(getChatRowStatus(c, false)).toBeNull();
+  });
+
+  it("reports errors and work in progress", () => {
+    expect(getChatRowStatus(chat({ id: "a", status: "error" }), true)?.kind).toBe("error");
+    expect(getChatRowStatus(chat({ id: "a", status: "processing" }), true)).toEqual({
+      kind: "working",
+      label: "Working",
+    });
+  });
+
+  it("previews an unread assistant reply, not the user's own message", () => {
+    const reply = chat({
+      id: "a",
+      status: "idle",
+      lastMessage: { from: "assistant", text: "Fixed.\n  All green", timestamp: 1 },
+    });
+    expect(getChatRowStatus(reply, true)).toEqual({
+      kind: "unread",
+      label: "New reply",
+      preview: "Fixed. All green",
+    });
+    const mine = chat({ id: "a", lastMessage: { from: "user", text: "ok", timestamp: 1 } });
+    expect(getChatRowStatus(mine, true)).toEqual({ kind: "unread", label: "New reply" });
   });
 });

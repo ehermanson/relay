@@ -58,6 +58,32 @@ export function getAttentionLabel(instance: InstanceInfo): string {
   return "Needs attention";
 }
 
+/**
+ * What a chat row's status line says, in priority order: something waiting on
+ * you, a failure, work in progress, then a reply you haven't seen. `null`
+ * means nothing new — the row shows its quiet branch · model line instead.
+ */
+export type ChatRowStatus =
+  | { kind: "attention" | "error"; label: string }
+  | { kind: "working"; label: string }
+  | { kind: "unread"; label: string; preview?: string };
+
+export function getChatRowStatus(instance: InstanceInfo, unread: boolean): ChatRowStatus | null {
+  const live = instance.status !== "stopped";
+  if (live && (instance.pendingPermission || instance.pendingPlan || instance.pendingTool)) {
+    return { kind: "attention", label: getAttentionLabel(instance) };
+  }
+  if (instance.status === "error") return { kind: "error", label: getAttentionLabel(instance) };
+  if (instance.status === "processing") return { kind: "working", label: "Working" };
+  if (unread) {
+    const last = instance.lastMessage;
+    const preview =
+      last?.from === "assistant" ? last.text.replace(/\s+/g, " ").trim() || undefined : undefined;
+    return { kind: "unread", label: "New reply", preview };
+  }
+  return null;
+}
+
 function compareInboxEntries(a: InboxEntry, b: InboxEntry): number {
   const pinnedDelta = Number(b.pinned) - Number(a.pinned);
   if (pinnedDelta !== 0) return pinnedDelta;
