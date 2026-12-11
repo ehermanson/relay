@@ -140,7 +140,10 @@ function textStyleFor(marks: number, length: number): string {
   // vanish right after a closing backtick or a new bullet.)
   // Pulled back like that it lies over the text before it, so clicks pass through.
   if (marks & HIDDEN_MARKS) {
-    return `${HIDDEN_STYLE} caret-color: var(--color-text); font-family: var(--font-mono); margin-left: -${length}ch; pointer-events: none;`;
+    // Lexical merges adjacent text with identical style and format. Keep a
+    // prefix and an equally wide inline marker ("- **bold**") distinct or
+    // normalization and our span splits undo each other indefinitely.
+    return `${HIDDEN_STYLE} --composer-marks: ${marks}; caret-color: var(--color-text); font-family: var(--font-mono); margin-left: -${length}ch; pointer-events: none;`;
   }
   // Right-aligned into the line's indent, like a native list number.
   if (marks & MARK_LIST_NUMBER) {
@@ -152,12 +155,27 @@ function textStyleFor(marks: number, length: number): string {
   return "";
 }
 
-function $styleTextNode(node: TextNode, start: number, spans: ComposerMarkdownSpan[]): void {
+// Both the nodes and the non-overlapping spans are in document order. Walk
+// them together so a long paste doesn't scan every span for every node.
+function spanCursor(spans: ComposerMarkdownSpan[]) {
+  let index = 0;
+  return (offset: number) => {
+    while (index < spans.length && spans[index].end <= offset) index++;
+    return index;
+  };
+}
+
+function $styleTextNode(
+  node: TextNode,
+  start: number,
+  spans: ComposerMarkdownSpan[],
+  first: number,
+): void {
   const end = start + node.getTextContentSize();
-  const overlapping = spans.filter((span) => span.start < end && span.end > start);
 
   const cuts = new Set<number>();
-  for (const span of overlapping) {
+  for (let i = first; i < spans.length && spans[i].start < end; i++) {
+    const span = spans[i];
     if (span.start > start) cuts.add(span.start - start);
     if (span.end < end) cuts.add(span.end - start);
   }
@@ -169,18 +187,19 @@ function $styleTextNode(node: TextNode, start: number, spans: ComposerMarkdownSp
   for (const part of parts) {
     const length = part.getTextContentSize();
     const partEnd = partStart + length;
-    const marks = overlapping.find((item) => item.start <= partStart && item.end >= partEnd)?.marks;
-    const format = textFormatFor(marks ?? 0);
-    const style = textStyleFor(marks ?? 0, length);
+    while (first < spans.length && spans[first].end <= partStart) first++;
+    const span = spans[first];
+    const marks = span && span.start <= partStart ? span.marks : 0;
+    const format = textFormatFor(marks);
+    const style = textStyleFor(marks, length);
     if (part.getFormat() !== format) part.setFormat(format);
     if (part.getStyle() !== style) part.setStyle(style);
     partStart = partEnd;
   }
 }
 
-function lineKindOf(start: number, end: number, spans: ComposerMarkdownSpan[]): string {
-  const prefix = spans.find((span) => span.start >= start && span.end <= end);
-  if (!prefix) return "";
+function lineKindOf(prefix: ComposerMarkdownSpan | undefined, end: number): string {
+  if (!prefix || prefix.end > end) return "";
   if (prefix.marks & MARK_BULLET) return "bullet";
   if (prefix.marks & MARK_LIST_NUMBER) return "number";
   if (prefix.marks & MARK_QUOTE_MARKER) return "quote";
@@ -222,17 +241,20 @@ function $decorateComposer(root: RootNode): void {
     starts.push(offset);
     offset += length + 1;
   }
+  const nextPrefix = spanCursor(spans);
   const kinds = lengths.map((length, index) => {
     const start = starts[index] ?? 0;
-    return lineKindOf(start, start + length, spans);
+    return lineKindOf(spans[nextPrefix(start)], start + length);
   });
 
+  const nextSpan = spanCursor(spans);
   blocks.forEach((block, index) => {
     if (!$isElementNode(block)) return;
     if (block instanceof ComposerLineNode) block.setLine(lineAttribute(kinds, lengths, index));
     let childStart = starts[index] ?? 0;
     for (const child of block.getChildren()) {
-      if ($isTextNode(child) && child.isSimpleText()) $styleTextNode(child, childStart, spans);
+      if ($isTextNode(child) && child.isSimpleText())
+        $styleTextNode(child, childStart, spans, nextSpan(childStart));
       childStart += child.getTextContentSize();
     }
   });
@@ -252,13 +274,14 @@ function editorHasFocus(editor: LexicalEditor): boolean {
 function $revealMarkers(editor: LexicalEditor, $readEdit: () => ComposerTextEdit | null): void {
   const selection = editorHasFocus(editor) ? $readEdit() : null;
   const spans = parseComposerMarkdown($readComposerValue(), selection);
+  const nextSpan = spanCursor(spans);
   let offset = 0;
   for (const block of $getRoot().getChildren()) {
     if ($isElementNode(block)) {
       for (const child of block.getChildren()) {
         if ($isTextNode(child) && child.getStyle().startsWith(HIDDEN_STYLE)) {
-          const start = offset;
-          const marks = spans.find((span) => span.start <= start && span.end > start)?.marks ?? 0;
+          const span = spans[nextSpan(offset)];
+          const marks = span && span.start <= offset ? span.marks : 0;
           const dom = editor.getElementByKey(child.getKey());
           dom?.toggleAttribute("data-composer-reveal", !!(marks & MARK_SYNTAX));
         }
