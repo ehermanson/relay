@@ -680,6 +680,10 @@ export class SessionDB {
   private stmtGetAllIncludeArchived!: StatementSync;
   private stmtUpsertManaged!: StatementSync;
   private stmtGetManagedByInstanceId!: StatementSync;
+  private stmtManagedConflict!: StatementSync;
+  private stmtManagedDuplicateCandidates!: StatementSync;
+  private checkManagedDuplicates = true;
+  private stmtManagedKeys!: StatementSync;
   private stmtGetAllManagedActive!: StatementSync;
   private stmtGetByProjectId!: StatementSync;
   private stmtGetManagedByProjectId!: StatementSync;
@@ -876,6 +880,9 @@ export class SessionDB {
 
   private ensureIndexes(): void {
     this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_managed_sessions_provider_session_id ON managed_sessions(provider_session_id);
+      CREATE INDEX IF NOT EXISTS idx_managed_sessions_transcript_path ON managed_sessions(transcript_path);
+
       CREATE TABLE IF NOT EXISTS outbox_receipts (
         id TEXT PRIMARY KEY,
         instance_id TEXT NOT NULL,
@@ -1667,7 +1674,6 @@ ${buildSearchIndexSchemaSql()},
       CREATE INDEX IF NOT EXISTS idx_managed_sessions_provider ON managed_sessions(provider_name);
       CREATE INDEX IF NOT EXISTS idx_managed_sessions_archived ON managed_sessions(archived);
       CREATE INDEX IF NOT EXISTS idx_managed_sessions_working_directory ON managed_sessions(working_directory);
-      CREATE INDEX IF NOT EXISTS idx_managed_sessions_provider_session_id ON managed_sessions(provider_session_id);
       CREATE INDEX IF NOT EXISTS idx_managed_sessions_project_id ON managed_sessions(project_id);
 
       CREATE TABLE IF NOT EXISTS session_events (
@@ -2023,6 +2029,34 @@ ${buildSearchIndexSchemaSql()},
       this.db.prepare("SELECT * FROM sessions ORDER BY last_activity_at DESC"),
     );
 
+    // Without statistics SQLite can prefer the archived index for both
+    // probes, scanning every active row twice on each managed save.
+    this.stmtManagedConflict = this.db.prepare(`
+      SELECT 1 FROM managed_sessions INDEXED BY idx_managed_sessions_provider_session_id
+      WHERE provider_session_id = ? AND archived = 0 AND instance_id != ?
+      UNION ALL
+      SELECT 1 FROM managed_sessions INDEXED BY idx_managed_sessions_transcript_path
+      WHERE transcript_path = ? AND archived = 0 AND instance_id != ?
+      LIMIT 1
+    `);
+    this.stmtManagedDuplicateCandidates = this.db.prepare(`
+      SELECT * FROM managed_sessions WHERE archived = 0 AND (
+        provider_session_id IN (
+          SELECT provider_session_id FROM managed_sessions
+          WHERE archived = 0 AND provider_session_id != ''
+          GROUP BY provider_session_id HAVING COUNT(*) > 1
+        ) OR transcript_path IN (
+          SELECT transcript_path FROM managed_sessions
+          WHERE archived = 0 AND transcript_path != ''
+          GROUP BY transcript_path HAVING COUNT(*) > 1
+        )
+      ) ORDER BY last_activity_at DESC
+    `);
+    this.stmtManagedKeys = this.configureStatement(
+      this.db.prepare(
+        "SELECT provider_session_id, transcript_path FROM managed_sessions WHERE archived = 0",
+      ),
+    );
     this.stmtGetAllManagedActive = this.configureStatement(
       this.db.prepare(
         "SELECT * FROM managed_sessions WHERE archived = 0 ORDER BY last_activity_at DESC",
@@ -2441,6 +2475,28 @@ ${buildSearchIndexSchemaSql()},
 
   upsertManaged(row: ManagedInstanceRow): void {
     this.stmtUpsertManaged.run(asBindParams(normalizeManagedInstanceRow(row)));
+    // The bulk import invalidates separately. Once clean,
+    // check just the written keys, including writes from stats backfill.
+    if (!this.checkManagedDuplicates && !row.archived) {
+      this.checkManagedDuplicates = !!this.stmtManagedConflict.get(
+        row.provider_session_id || null,
+        row.instance_id,
+        row.transcript_path || null,
+        row.instance_id,
+      );
+    }
+  }
+
+  getManagedDuplicateCandidates(): ManagedInstanceRow[] {
+    if (!this.checkManagedDuplicates) return [];
+    const rows = this.stmtManagedDuplicateCandidates.all();
+    // Keep checking until a clean read, even if archiving failed partway.
+    this.checkManagedDuplicates = rows.length > 0;
+    return asRows(rows as Record<string, unknown>[]);
+  }
+
+  getManagedSessionKeys(): Pick<ManagedInstanceRow, "provider_session_id" | "transcript_path">[] {
+    return asRows(this.stmtManagedKeys.all() as Record<string, unknown>[]);
   }
 
   getAllManagedActive(): ManagedInstanceRow[] {
@@ -3414,6 +3470,7 @@ ${buildSearchIndexSchemaSql()},
 
       const chatColumns = shared("managed_sessions");
       if (chatColumns) {
+        this.checkManagedDuplicates = true;
         const idTaken = this.db.prepare(
           "SELECT 1 FROM main.managed_sessions WHERE instance_id = ?",
         );

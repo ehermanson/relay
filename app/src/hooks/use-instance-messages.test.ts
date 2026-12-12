@@ -1206,6 +1206,34 @@ describe("delegated agent routing", () => {
     ]);
   });
 
+  it("bounds live debug entries without losing displayed text or the reconnect cursor", () => {
+    const { result } = renderHook(() => useInstanceMessages());
+    const id = "long-live";
+    act(() => {
+      result.current.setInstanceId(id);
+      result.current.handleMessage(id, {
+        type: "instance_history",
+        instanceId: id,
+        history: [],
+        replayMode: "full",
+        latestSequence: 0,
+        replayEpoch: 1,
+      });
+      for (let i = 1; i <= 1101; i++) {
+        result.current.handleMessage(id, {
+          type: "output",
+          instanceId: id,
+          text: i % 2 ? "A" : "B",
+          isWaiting: false,
+          eventSequence: i,
+        });
+      }
+    });
+    expect(result.current.rawHistory).toHaveLength(1001);
+    expect(result.current.items[0]).toMatchObject({ text: "AB".repeat(550) + "A" });
+    expect(result.current.getReplayCursor(id)).toMatchObject({ lastSeenSequence: 1101 });
+  });
+
   it("mirrors agent attribution into rawHistory", () => {
     const { result } = renderHook(() => useInstanceMessages());
     act(() => {

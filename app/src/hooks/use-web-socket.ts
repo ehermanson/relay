@@ -1,4 +1,5 @@
 import { useReducer, useRef, useEffect, useState, useCallback } from "react";
+import { replaceEqualDeep } from "@tanstack/react-query";
 import type { ServerMessage, InstanceInfo, ClientMessage } from "@shared/types";
 import { useProviderRuntimeStore } from "@/stores/provider-runtime-store";
 
@@ -18,9 +19,20 @@ function instanceReducer(state: InstanceInfo[], action: InstanceAction): Instanc
       if (state.some((i) => i.id === action.instance.id)) return state;
       return [...state, action.instance];
     case "removed":
-      return state.filter((i) => i.id !== action.instanceId);
-    case "status":
-      return state.map((i) => (i.id === action.instanceId ? action.instance : i));
+      return state.some((i) => i.id === action.instanceId)
+        ? state.filter((i) => i.id !== action.instanceId)
+        : state;
+    case "status": {
+      const index = state.findIndex((i) => i.id === action.instanceId);
+      if (index === -1) return state;
+      // Subscription acknowledgements often repeat an unchanged status.
+      // Still forward the event to chat handlers, but skip the app-wide render.
+      const next = replaceEqualDeep(state[index], action.instance);
+      if (next === state[index]) return state;
+      const updated = state.slice();
+      updated[index] = next;
+      return updated;
+    }
   }
 }
 

@@ -280,6 +280,96 @@ describe("WebSocket Server", () => {
       assert.equal(replayed.eventSequence, 2);
     });
 
+    it("evicts replay prefixes across chats and never bridges an oversized gap", async () => {
+      const ws = await connect(auth.createSession().id);
+      await ws.waitForHandshake();
+      const { id } = manager.createInstance({ name: "Replay pressure" });
+      const other = manager.createInstance({ name: "Other" });
+      let replayEpoch;
+      async function subscribe(lastSeenSequence) {
+        ws.send(
+          JSON.stringify({ type: "subscribe", instanceId: id, lastSeenSequence, replayEpoch }),
+        );
+        return ws.nextMessageOfType("instance_history");
+      }
+      replayEpoch = (await subscribe()).replayEpoch;
+      const emit = (target, text) =>
+        manager.emit("instance:output", target, { type: "output", text, isWaiting: false });
+      // No large live frames during this test.
+      ws.send(JSON.stringify({ type: "unsubscribe", instanceId: id }));
+      ws.send(JSON.stringify({ type: "list_instances" }));
+      await ws.nextMessageOfType("instance_list");
+      emit(id, "a".repeat(5 * 1024 * 1024));
+      emit(other.id, "b".repeat(5 * 1024 * 1024));
+      const current = await subscribe(1);
+      assert.equal(current.replayMode, "delta");
+      assert.deepEqual(current.history, []);
+      assert.equal((await subscribe(0)).replayMode, "full");
+      ws.send(JSON.stringify({ type: "unsubscribe", instanceId: id }));
+      ws.send(JSON.stringify({ type: "list_instances" }));
+      await ws.nextMessageOfType("instance_list");
+      emit(id, "suffix");
+      assert.equal((await subscribe(0)).replayMode, "full");
+      assert.equal((await subscribe(1)).replayMode, "delta");
+      assert.equal((await ws.nextMessageOfType("output")).text, "suffix");
+      ws.send(JSON.stringify({ type: "unsubscribe", instanceId: id }));
+      ws.send(JSON.stringify({ type: "list_instances" }));
+      await ws.nextMessageOfType("instance_list");
+      emit(id, "c".repeat(9 * 1024 * 1024));
+      emit(id, "after gap");
+      const fallback = await subscribe(2);
+      assert.equal(fallback.replayMode, "full");
+      assert.equal(fallback.latestSequence, 4);
+      assert.equal((await subscribe(3)).replayMode, "delta");
+      assert.equal((await ws.nextMessageOfType("output")).text, "after gap");
+    });
+
+    it("allows overlapping large writes to drain independently without unlimited credit", async () => {
+      const client = await connect(auth.createSession().id);
+      await client.waitForHandshake();
+      const [socket] = wsHandle.wss.clients;
+      let backlog = 0;
+      const finish = [];
+      Object.defineProperty(socket, "bufferedAmount", { get: () => backlog });
+      socket.send = (data, callback) => {
+        const bytes = Buffer.byteLength(data);
+        backlog += bytes;
+        if (callback)
+          finish.push(() => {
+            backlog -= bytes;
+            callback();
+          });
+      };
+      const large = (size) =>
+        manager.emit("instance:status", "a", { id: "a", name: "a".repeat(size * 1024 * 1024) });
+      large(6);
+      large(20);
+      manager.emit("scan:complete");
+      assert.equal(socket.readyState, WebSocket.OPEN);
+      finish.shift()();
+      manager.emit("scan:complete");
+      assert.equal(socket.readyState, WebSocket.OPEN);
+      finish.shift()();
+      backlog += 17 * 1024 * 1024;
+      manager.emit("scan:complete");
+      assert.notEqual(socket.readyState, WebSocket.OPEN);
+    });
+
+    it("disconnects a stalled receiver without blocking healthy clients", async () => {
+      const session = auth.createSession();
+      const slow = await connect(session.id);
+      await slow.waitForHandshake();
+      const [socket] = wsHandle.wss.clients;
+      const fast = await connect(session.id);
+      await fast.waitForHandshake();
+      Object.defineProperty(socket, "bufferedAmount", { value: 32 * 1024 * 1024 });
+      const closed = new Promise((resolve) => slow.once("close", resolve));
+      manager.emit("scan:complete");
+      await fast.nextMessageOfType("scan_complete");
+      assert.notEqual(socket.readyState, WebSocket.OPEN);
+      await closed;
+    });
+
     it("falls back to full replay when the replay epoch is stale", async () => {
       const session = auth.createSession();
       const ws = await connect(session.id);

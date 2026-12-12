@@ -10,6 +10,7 @@
  * Status/create/remove events broadcast to all connected clients.
  */
 
+import { estimateRetainedBytes } from "#core/retained-size.js";
 import http from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import type { AuthManager } from "#server/auth.js";
@@ -50,9 +51,42 @@ function truncateSessionId(sessionId: string): string {
   return sessionId.substring(0, 8) + "...";
 }
 
-function sendMessage(ws: WebSocket, message: ServerMessage): void {
-  if (ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(message));
+// A slow receiver can have a chat list and multiple full histories in flight
+// during split-view reconnect. Credit each until its own callback, with a
+// frame limit so a stream of large writes cannot bypass backpressure.
+const MAX_BACKLOG = 16 * 1024 * 1024;
+const MAX_LARGE_WRITES = 4;
+const largeWrites = new WeakMap<WebSocket, { bytes: number; count: number }>();
+
+function sendMessage(ws: WebSocket, message: ServerMessage, encoded?: string): string | undefined {
+  if (ws.readyState !== WebSocket.OPEN) return encoded;
+  const pending = largeWrites.get(ws);
+  if (ws.bufferedAmount - (pending?.bytes ?? 0) > MAX_BACKLOG) {
+    ws.terminate();
+    return encoded;
+  }
+  const data = encoded ?? JSON.stringify(message);
+  // UTF-8 takes at most three bytes per UTF-16 code unit.
+  const bytes = data.length > MAX_BACKLOG / 12 ? Buffer.byteLength(data) : 0;
+  if ((pending?.count ?? 0) < MAX_LARGE_WRITES && bytes > MAX_BACKLOG / 4) {
+    const writes = pending ?? { bytes: 0, count: 0 };
+    writes.bytes += bytes;
+    writes.count++;
+    largeWrites.set(ws, writes);
+    ws.send(data, () => {
+      writes.bytes -= bytes;
+      if (--writes.count === 0) largeWrites.delete(ws);
+    });
+  } else {
+    ws.send(data);
+  }
+  return data;
+}
+
+function fanOut(clients: Map<WebSocket, Set<string>>, message: ServerMessage, id?: string): void {
+  let encoded: string | undefined;
+  for (const [ws, subs] of clients) {
+    if (id === undefined || subs.has(id)) encoded = sendMessage(ws, message, encoded);
   }
 }
 
@@ -150,9 +184,30 @@ export function createWebSocketServer(
     | QueuedRemovedMessage
     | QueuedReorderedMessage
     | FileStatsMessage;
-  type ReplayEntry = { sequence: number; message: ReplayableServerMessage };
+  const MAX_REPLAY_BYTES = 16 * 1024 * 1024;
+  type ReplayEntry = {
+    sequence: number;
+    message: ReplayableServerMessage;
+    bytes: number;
+    buffer: ReplayBuffer;
+  };
   type ReplayBuffer = { nextSequence: number; events: ReplayEntry[] };
   const replayBuffers = new Map<string, ReplayBuffer>();
+  // Both queues are chronological. Eviction only discards prefixes so
+  // getReplayDelta can never mistake a gap for a contiguous suffix.
+  const replayOrder = new Set<ReplayEntry>();
+  let replayBytes = 0;
+
+  function dropOldest(buffer: ReplayBuffer): void {
+    const entry = buffer.events.shift()!;
+    replayOrder.delete(entry);
+    replayBytes -= entry.bytes;
+  }
+
+  function clearReplay(buffer: ReplayBuffer): void {
+    while (buffer.events.length) dropOldest(buffer);
+  }
+
   const replayReasonCounts = new Map<
     "no_cursor" | "epoch_mismatch" | "empty_buffer" | "ahead_of_server" | "buffer_miss" | "delta",
     number
@@ -179,13 +234,20 @@ export function createWebSocketServer(
       instanceId,
       eventSequence: buffer.nextSequence++,
     } as T;
-    buffer.events.push({
-      sequence: annotated.eventSequence ?? 0,
-      message: { ...annotated },
-    });
-    if (buffer.events.length > MAX_REPLAY_EVENTS) {
-      buffer.events.splice(0, buffer.events.length - MAX_REPLAY_EVENTS);
+    const bytes = 128 + estimateRetainedBytes(annotated, MAX_REPLAY_BYTES);
+    if (bytes > MAX_REPLAY_BYTES) {
+      // Still deliver live and advance the cursor. Only this chat has a gap.
+      clearReplay(buffer);
+      return annotated;
     }
+    if (buffer.events.length >= MAX_REPLAY_EVENTS) dropOldest(buffer);
+    while (replayBytes + bytes > MAX_REPLAY_BYTES) {
+      dropOldest(replayOrder.values().next().value!.buffer);
+    }
+    const entry = { sequence: buffer.nextSequence - 1, message: annotated, bytes, buffer };
+    buffer.events.push(entry);
+    replayOrder.add(entry);
+    replayBytes += bytes;
     return annotated;
   }
 
@@ -215,6 +277,11 @@ export function createWebSocketServer(
     }
 
     const buffer = replayBuffers.get(instanceId);
+    // Eviction drops the payload, never the cursor. A missing buffer has
+    // no such guarantee (e.g. a removed chat or a first subscription).
+    if (buffer && lastSeenSequence === latestSequence) {
+      return { replayMode: "delta", latestSequence, events: [], reason: "delta" };
+    }
     if (!buffer || buffer.events.length === 0) {
       return { replayMode: "full", latestSequence, events: [], reason: "empty_buffer" };
     }
@@ -233,7 +300,7 @@ export function createWebSocketServer(
       latestSequence,
       events: buffer.events
         .filter((entry) => entry.sequence > lastSeenSequence)
-        .map((entry) => ({ ...entry.message })),
+        .map((entry) => entry.message),
       reason: "delta",
     };
   }
@@ -253,11 +320,7 @@ export function createWebSocketServer(
   }
 
   function sendToTerminalSubscribers(terminalId: string, message: ServerMessage): void {
-    for (const [ws, subs] of terminalSubscriptions) {
-      if (subs.has(terminalId)) {
-        sendMessage(ws, message);
-      }
-    }
+    fanOut(terminalSubscriptions, message, terminalId);
   }
 
   function canAccessTerminalScope(ws: WebSocket, scope: TerminalScope): boolean {
@@ -307,18 +370,12 @@ export function createWebSocketServer(
 
   // Broadcast to all authenticated clients
   function broadcast(message: ServerMessage): void {
-    for (const [ws] of subscriptions) {
-      sendMessage(ws, message);
-    }
+    fanOut(subscriptions, message);
   }
 
   // Send to clients subscribed to a specific instance
   function sendToSubscribers(instanceId: string, message: ServerMessage): void {
-    for (const [ws, subs] of subscriptions) {
-      if (subs.has(instanceId)) {
-        sendMessage(ws, message);
-      }
-    }
+    fanOut(subscriptions, message, instanceId);
   }
 
   // Wire up InstanceManager events
@@ -369,6 +426,8 @@ export function createWebSocketServer(
     if (tm) {
       tm.closeAllForScope({ type: "instance", instanceId });
     }
+    const buffer = replayBuffers.get(instanceId);
+    if (buffer) clearReplay(buffer);
     replayBuffers.delete(instanceId);
     broadcast({ type: "instance_removed", instanceId });
   });
@@ -400,6 +459,7 @@ export function createWebSocketServer(
   });
 
   instanceManager.on("instances:changed", () => {
+    if (!subscriptions.size) return;
     broadcast({
       type: "instance_list",
       instances: instanceManager.listInstances(),
@@ -411,6 +471,7 @@ export function createWebSocketServer(
   });
 
   instanceManager.on("projects:changed", () => {
+    if (!subscriptions.size) return;
     broadcast({
       type: "instance_list",
       instances: instanceManager.listInstances(),

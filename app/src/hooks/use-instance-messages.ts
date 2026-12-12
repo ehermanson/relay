@@ -1437,7 +1437,12 @@ export function useInstanceMessages() {
     const entry = actionToHistoryEntry(action);
     if (entry) {
       const buffer = rawHistoryStore.get(instanceId);
-      if (buffer) buffer.push(entry);
+      if (buffer) {
+        buffer.push(entry);
+        // Live token deltas can vastly outnumber the server's 1000 replay
+        // entries. Trim the debug copy in batches, never the rendered chat.
+        if (buffer.length >= 1100) buffer.splice(0, buffer.length - 1000);
+      }
     }
     dispatch(action);
   }, []);

@@ -59,7 +59,7 @@ const TAB_DESCRIPTIONS: Record<string, string> = {
     "Lifecycle events for this session — init, provider status changes, notices, and model reroutes.",
   context:
     "Structured Relay-injected context for this session — bootstrap policy and any provider-visible runtime context Relay has stored.",
-  raw: "The unprocessed message history from the server, exactly as received over the wire.",
+  raw: "Recent message events. Long live streams keep roughly the latest 1,000 events here.",
   processed:
     "Messages after Relay transforms them into renderable items — grouped activities, merged tool results, thinking blocks, etc.",
   instance:
@@ -86,6 +86,7 @@ export function DebugTabs({
   const [activeTab, setActiveTab] = useState(resolvedDefault);
   const [viewMode, setViewMode] = useState<ViewMode>("tree");
 
+  const latestRawEntry = rawHistory?.at(-1);
   const tabData = useMemo(() => {
     if (!instance) return null;
 
@@ -112,10 +113,9 @@ export function DebugTabs({
       instance: instance,
     };
     // `rawHistory` is mutated in place for live appends (see use-instance-messages),
-    // so the array reference stays stable — depend on its length to re-run on
-    // every new entry.
+    // and a batch trim can restore the previous length. Track the tail too.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rawHistory?.length, items, isProcessing, instance, providerGlobalState]);
+  }, [rawHistory?.length, latestRawEntry, items, isProcessing, instance, providerGlobalState]);
 
   const chatTabsDisabled = !instance;
   const isExtraTab = extraTabs.some((t) => t.value === activeTab);

@@ -18,7 +18,7 @@ import { SystemMessage } from "@/components/chat/system-message";
 import { ThinkingBlock } from "@/components/chat/thinking-block";
 import { ToolContainer } from "@/components/chat/tool-container";
 import { UserMessage } from "@/components/chat/user-message";
-import { buildRows, estimateRowHeight } from "@/components/chat/build-rows";
+import { createRowBuilder, estimateRowHeight } from "@/components/chat/build-rows";
 import { useAutoScroll } from "@/hooks/use-auto-scroll";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import type { ChatItem, LiveActivity, RenderRow } from "@/lib/chat-types";
@@ -167,7 +167,8 @@ export function MessageList({
   // ── Build render rows ────────────────────────────────────────────
   // Queued user messages live in the tray docked above the composer
   // (QueuedMessagesTray), not in the transcript.
-  const allRows = useMemo(() => buildRows(items), [items]);
+  const buildRows = useMemo(createRowBuilder, []);
+  const allRows = useMemo(() => buildRows(items), [buildRows, items]);
   const rows = useMemo(() => {
     const main: RenderRow[] = [];
     for (const r of allRows) {

@@ -38,7 +38,6 @@ import { getInstanceChatRoute, getInstanceProjectRouteId } from "@/lib/project-r
 import {
   buildReviewDraft,
   buildReviewSendBackMessage,
-  getAttachedReviewInstance,
   getAttachedReviewInstances,
 } from "@/lib/review-session";
 import { buildProviderSwitchHandoffPrompt } from "@shared/session-handoff";
@@ -132,7 +131,7 @@ export function InstanceView({
     hydrateFromHistorySnapshot,
   } = useInstanceMessages();
 
-  const liveInstance = instances.find((i) => i.id === id);
+  const liveInstance = useMemo(() => instances.find((i) => i.id === id), [instances, id]);
   const {
     data: summaryInstance,
     isFetching: isFetchingSummary,
@@ -145,10 +144,15 @@ export function InstanceView({
     retry: 1,
   });
   const instance = liveInstance ?? summaryInstance ?? undefined;
-  const attachedReviews = instance ? getAttachedReviewInstances(instance, instances) : [];
-  const attachedReview = instance ? getAttachedReviewInstance(instance, instances) : null;
+  const attachedReviews = useMemo(
+    () => (instance ? getAttachedReviewInstances(instance, instances) : []),
+    [instance, instances],
+  );
   const [selectedReviewInstanceId, setSelectedReviewInstanceId] = useState<string | null>(null);
-  const attachedAsides = instance ? getAttachedAsides(instance, instances) : [];
+  const attachedAsides = useMemo(
+    () => (instance ? getAttachedAsides(instance, instances) : []),
+    [instance, instances],
+  );
   // undefined = the newest aside, id = that aside.
   const [asideSelection, setAsideSelection] = useState<string | undefined>(undefined);
   const [pendingAsideId, setPendingAsideId] = useState<string | null>(null);
@@ -177,15 +181,17 @@ export function InstanceView({
     ) {
       return selectedReviewInstanceId;
     }
-    return instance?.reviewInstanceId ?? attachedReview?.id ?? null;
+    return instance?.reviewInstanceId ?? attachedReviews[0]?.id ?? null;
   })();
   const resolvedInstance =
     instance && activeReviewInstanceId && instance.reviewInstanceId !== activeReviewInstanceId
       ? { ...instance, reviewInstanceId: activeReviewInstanceId }
       : instance;
-  const planChild = resolvedInstance?.sessionId
-    ? instances.find((i) => i.parentSessionId === resolvedInstance.sessionId)
-    : undefined;
+  const sessionId = resolvedInstance?.sessionId;
+  const planChild = useMemo(
+    () => (sessionId ? instances.find((i) => i.parentSessionId === sessionId) : undefined),
+    [instances, sessionId],
+  );
   const [creatingReview, setCreatingReview] = useState(false);
   const lastSubscriptionRef = useRef<{ instanceId: string; connectionId: number } | null>(null);
   // Track file state at last send, keyed by review instance ID.

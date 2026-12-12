@@ -93,6 +93,41 @@ function computeElapsedLabel(
 
 // ── Main builder ─────────────────────────────────────────────────────
 
+// One snapshot per mounted list. The reducer preserves earlier items by
+// identity while streaming. Only the last row can change for a text delta
+// with an unchanged timestamp (the preceding divider depends on it).
+export function createRowBuilder() {
+  let previous: ChatItem[] = [];
+  let rows: RenderRow[] = [];
+  return (items: ChatItem[]) => {
+    const last = items.at(-1);
+    const prior = previous.at(-1);
+    const tail = rows.at(-1);
+    if (
+      last &&
+      prior &&
+      tail &&
+      (last.kind === "assistant" || last.kind === "thinking-block") &&
+      prior.kind === last.kind &&
+      tail.kind === last.kind &&
+      (last.kind !== "assistant" ||
+        (prior.kind === "assistant" && last.timestamp === prior.timestamp)) &&
+      items.length === previous.length &&
+      items.every((item, i) => i === items.length - 1 || item === previous[i])
+    ) {
+      rows = rows.slice();
+      rows[rows.length - 1] =
+        tail.kind === "assistant" && last.kind === "assistant"
+          ? { ...tail, text: last.text, aborted: last.aborted }
+          : { ...tail, text: last.text };
+    } else {
+      rows = buildRows(items);
+    }
+    previous = items;
+    return rows;
+  };
+}
+
 export function buildRows(items: ChatItem[]): RenderRow[] {
   const { lastActivityGroupIndex, lastAssistantIndex } = findLastIndices(items);
   const { crossGroupResolution, skipLeadingResultGroups } = detectCrossGroupResolutions(items);

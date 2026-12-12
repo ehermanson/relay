@@ -63,6 +63,26 @@ describe("useWebSocket reconnect behavior", () => {
     vi.stubGlobal("WebSocket", originalWebSocket);
   });
 
+  it("delivers duplicate status events without invalidating the list", () => {
+    const { result } = renderHook(() => useWebSocket());
+    const handler = vi.fn();
+    result.current.addMessageHandler(handler);
+    const emit = (message: unknown) =>
+      act(() => MockWebSocket.instances[0]!.onmessage?.({ data: JSON.stringify(message) }));
+    const instance = { id: "a", status: "idle", stats: { inputTokens: 3 } };
+    emit({ type: "instance_list", instances: [instance] });
+    const before = result.current.instances;
+    emit({ type: "instance_status", instanceId: "a", instance });
+    expect(result.current.instances).toBe(before);
+    expect(handler).toHaveBeenCalledTimes(2);
+    emit({
+      type: "instance_status",
+      instanceId: "a",
+      instance: { ...instance, status: "processing" },
+    });
+    expect(result.current.instances[0]?.status).toBe("processing");
+  });
+
   it("replaces a stuck connecting socket after the handshake timeout", () => {
     renderHook(() => useWebSocket());
 

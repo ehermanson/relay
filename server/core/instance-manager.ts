@@ -183,6 +183,7 @@ import {
 import {
   attachReviewLinks,
   getAttachedReviewIds,
+  indexReviews,
   pickPreferredAttachedReview,
   reviewBelongsToSource,
 } from "#core/review-sessions.js";
@@ -5024,20 +5025,31 @@ export class InstanceManager extends EventEmitter {
     };
   }
 
-  private deriveInstanceView(instance: Instance): InstanceInfo {
+  private deriveInstanceView(
+    instance: Instance,
+    lookup?: ReturnType<typeof indexReviews>,
+  ): InstanceInfo {
     const info = this.cloneInstanceInfo(instance.info);
     if (!info.reviewInstanceId) {
-      const preferred = pickPreferredAttachedReview(
-        info,
-        Array.from(this.instances.values())
-          .filter((candidate) => candidate.info.id !== instance.info.id)
-          .map((candidate) => candidate.info),
-      );
-      if (preferred) {
-        info.reviewInstanceId = preferred.id;
+      if (lookup) info.reviewInstanceId = lookup(info, true);
+      else {
+        const candidates: InstanceInfo[] = [];
+        for (const candidate of this.instances.values()) {
+          if (candidate.info.review && candidate.info.id !== info.id)
+            candidates.push(candidate.info);
+        }
+        info.reviewInstanceId = pickPreferredAttachedReview(info, candidates)?.id;
       }
     }
     return info;
+  }
+
+  private liveReviewIndex() {
+    const reviews: InstanceInfo[] = [];
+    for (const instance of this.instances.values()) {
+      if (instance.info.review) reviews.push(instance.info);
+    }
+    return indexReviews(reviews);
   }
 
   private cloneProviderGlobalState(
@@ -5466,6 +5478,7 @@ export class InstanceManager extends EventEmitter {
       return [];
     }
     const managedKeys = this.collectManagedSessionKeys();
+    const lookup = this.liveReviewIndex();
     return attachReviewLinks(
       Array.from(this.instances.values())
         .filter(
@@ -5473,7 +5486,7 @@ export class InstanceManager extends EventEmitter {
             !!i.info.projectId &&
             !isManagedShadowInstance(this.toManagedShadowIdentity(i), managedKeys),
         )
-        .map((i) => this.deriveInstanceView(i)),
+        .map((i) => this.deriveInstanceView(i, lookup)),
     );
   }
 
@@ -5511,6 +5524,8 @@ export class InstanceManager extends EventEmitter {
       providerSessionIds: managedProviderSessionIds,
       transcriptPaths: managedTranscriptPaths,
     };
+    const managedRows = this.db.getManagedByProjectId(projectId);
+    const lookup = this.liveReviewIndex();
     const slugs = this.projectSlugLookup();
 
     for (const instance of this.instances.values()) {
@@ -5527,7 +5542,7 @@ export class InstanceManager extends EventEmitter {
       }
     }
 
-    for (const row of this.db.getManagedByProjectId(projectId)) {
+    for (const row of managedRows) {
       if (row.provider_session_id) managedProviderSessionIds.add(row.provider_session_id);
       if (row.transcript_path) managedTranscriptPaths.add(row.transcript_path);
     }
@@ -5539,10 +5554,10 @@ export class InstanceManager extends EventEmitter {
       if (isManagedShadowInstance(this.toManagedShadowIdentity(instance), managedKeys)) {
         continue;
       }
-      chats.set(instance.info.id, toChatSummaryInfo(this.deriveInstanceView(instance)));
+      chats.set(instance.info.id, toChatSummaryInfo(this.deriveInstanceView(instance, lookup)));
     }
 
-    for (const row of this.db.getManagedByProjectId(projectId)) {
+    for (const row of managedRows) {
       if (!chats.has(row.instance_id)) {
         chats.set(
           row.instance_id,
@@ -8313,7 +8328,7 @@ export class InstanceManager extends EventEmitter {
   } {
     return collectManagedSessionKeys({
       persistedRows:
-        options?.includePersisted !== false ? this.db.getAllManagedActive() : undefined,
+        options?.includePersisted !== false ? this.db.getManagedSessionKeys() : undefined,
       liveInstances: Array.from(this.instances.values()).map((instance) =>
         this.toManagedShadowIdentity(instance),
       ),
@@ -8321,7 +8336,7 @@ export class InstanceManager extends EventEmitter {
   }
 
   private collapseManagedDuplicates(preferredInstanceId?: string): void {
-    const activeRows = this.db.getAllManagedActive();
+    const activeRows = this.db.getManagedDuplicateCandidates();
     const archived = new Set<string>();
 
     for (let i = 0; i < activeRows.length; i++) {

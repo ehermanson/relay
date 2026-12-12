@@ -661,6 +661,47 @@ describe("SessionDB", () => {
     });
   });
 
+  it("checks both managed identities after clean scans, archives and reopens", () => {
+    const candidates = () =>
+      db
+        .getManagedDuplicateCandidates()
+        .map((row) => row.instance_id)
+        .sort();
+    const save = (id, session, path, archived = 0) =>
+      db.upsertManaged(
+        makeManagedRow({
+          instance_id: id,
+          provider_session_id: session,
+          transcript_path: path,
+          archived,
+        }),
+      );
+    save("a", "s", "/a");
+    save("b", "t", "/b");
+    save("c", "", "");
+    save("d", "", "");
+    assert.deepEqual(candidates(), []);
+    save("a", "s", "/a");
+    save("duplicate", "s", "/b", 1);
+    assert.deepEqual(candidates(), []);
+    save("duplicate", "s", "/b");
+    assert.deepEqual(candidates(), ["a", "b", "duplicate"]);
+    db.archiveManaged("duplicate");
+    assert.deepEqual(candidates(), []);
+    save("f", null, "/a");
+    assert.deepEqual(candidates(), ["a", "f"]);
+    db.archiveManaged("f");
+    assert.deepEqual(candidates(), []);
+    save("g", "t", null);
+    assert.deepEqual(candidates(), ["b", "g"]);
+    db.close();
+    const legacy = new DatabaseSync(join(tempDir, "sessions.db"));
+    legacy.exec("DROP INDEX idx_managed_sessions_transcript_path");
+    legacy.close();
+    db = new SessionDB(join(tempDir, "sessions.db"), noopLogger);
+    assert.deepEqual(candidates(), ["b", "g"]);
+  });
+
   describe("getManagedByProjectId", () => {
     it("returns only managed rows matching the given project_id", () => {
       db.upsertManaged(makeManagedRow({ instance_id: "m-1", project_id: "proj-1" }));

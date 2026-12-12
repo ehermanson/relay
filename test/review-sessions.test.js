@@ -43,6 +43,30 @@ describe("review-sessions helpers", () => {
     assert.equal(reviewBelongsToSource(source, bySession), true);
   });
 
+  it("resolves mixed identities, stable ties, stale selections and directory boundaries", () => {
+    const source = makeChat({ id: "source", sessionId: "s", reviewInstanceId: "wrong" });
+    const wrong = makeChat({
+      id: "wrong",
+      createdAt: 4000,
+      workingDirectory: "/other",
+      review: { sourceSessionId: "s" },
+    });
+    const direct = makeChat({ id: "direct", review: { sourceInstanceId: "source" } });
+    const session = makeChat({ id: "session", review: { sourceSessionId: "s" } });
+    for (const reviews of [
+      [session, direct],
+      [direct, session],
+    ]) {
+      source.reviewInstanceId = "wrong";
+      attachReviewLinks([source, wrong, ...reviews]);
+      assert.equal(source.reviewInstanceId, reviews[0].id);
+    }
+    session.createdAt++;
+    source.reviewInstanceId = undefined;
+    attachReviewLinks([source, direct, session]);
+    assert.equal(source.reviewInstanceId, "session");
+  });
+
   it("preserves a preferred attached review when recomputing sidecar links", () => {
     const source = makeChat({
       id: "source-1",
