@@ -277,15 +277,7 @@ export const FilesPanel = memo(function FilesPanel({
   onViewChanges?: () => void;
   onFileClick?: (filePath: string) => void;
 }) {
-  // When diff stats are available, filter out files with no net change (touched but reverted).
-  // For non-git projects (no diff stats at all), show everything.
-  const filteredFiles = useMemo(() => {
-    const anyHasDiffStats = files.some((f) => f.additions != null || f.deletions != null);
-    return anyHasDiffStats
-      ? files.filter((f) => f.additions != null || f.deletions != null)
-      : files;
-  }, [files]);
-  const tree = useMemo(() => buildTree(filteredFiles, cwd), [filteredFiles, cwd]);
+  const tree = useMemo(() => buildTree(files, cwd), [files, cwd]);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const toggleDir = (dir: string) => {
     setCollapsed((prev) => {
@@ -304,7 +296,7 @@ export const FilesPanel = memo(function FilesPanel({
       <div className="shrink-0 px-3.5 py-2.5">
         <div className="flex items-center gap-2">
           <span className="text-[0.75rem] font-medium text-muted">
-            {filteredFiles.length} file{filteredFiles.length !== 1 ? "s" : ""} changed
+            {files.length} file{files.length !== 1 ? "s" : ""} changed
           </span>
           {hasDiffStats && (
             <span className="sidecar-header-stats text-[0.6875rem] font-medium tabular-nums">

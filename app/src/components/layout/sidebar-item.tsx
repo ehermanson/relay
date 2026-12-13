@@ -76,7 +76,7 @@ export function SidebarItem({
     }
   };
 
-  const unread = useUnreadStore((s) => selectHasUnread(s, instance.id, instance.lastActivityAt));
+  const unread = useUnreadStore((s) => selectHasUnread(s, instance));
   const recencyAt = getChatSortTimestamp(instance);
 
   // For non-external sessions the indicator mounts/unmounts; fade it out gracefully.

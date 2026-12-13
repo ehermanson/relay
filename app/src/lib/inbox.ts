@@ -75,11 +75,10 @@ export function getChatRowStatus(instance: InstanceInfo, unread: boolean): ChatR
   }
   if (instance.status === "error") return { kind: "error", label: getAttentionLabel(instance) };
   if (instance.status === "processing") return { kind: "working", label: "Working" };
-  if (unread) {
-    const last = instance.lastMessage;
-    const preview =
-      last?.from === "assistant" ? last.text.replace(/\s+/g, " ").trim() || undefined : undefined;
-    return { kind: "unread", label: "New reply", preview };
+  const last = instance.lastMessage;
+  if (unread && last?.from === "assistant") {
+    const preview = last.text.replace(/\s+/g, " ").trim();
+    if (preview) return { kind: "unread", label: "New reply", preview };
   }
   return null;
 }

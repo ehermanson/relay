@@ -1271,6 +1271,33 @@ describe("delegated agent routing", () => {
 });
 
 describe("useInstanceMessages file_stats", () => {
+  it("hides only confirmed reversions and restores a re-edited file", () => {
+    const { result } = renderHook(() => useInstanceMessages());
+    act(() => result.current.setInstanceId("chat"));
+    const file = { path: "/repo/a", editCount: 1, type: "edited" as const };
+    const binary = { ...file, path: "/repo/b", unchanged: false };
+    const unknown = { ...file, path: "/repo/c" };
+    const update = (files: (typeof file & { unchanged?: boolean })[]) => {
+      act(() =>
+        result.current.handleMessage("chat", {
+          type: "file_stats",
+          instanceId: "chat",
+          files,
+        }),
+      );
+    };
+    update([{ ...file, unchanged: true }, binary, unknown]);
+    expect(result.current.sidecarFiles).toEqual([binary, unknown]);
+    expect(result.current.currentFiles).toHaveLength(3);
+    update([
+      { ...binary, unchanged: true },
+      { ...unknown, unchanged: true },
+    ]);
+    expect(result.current.sidecarFiles).toEqual([]);
+    update([file]);
+    expect(result.current.sidecarFiles).toEqual([file]);
+  });
+
   it("merges debounced diff stats without marking the chat processing", () => {
     const { result } = renderHook(() => useInstanceMessages());
     act(() => {

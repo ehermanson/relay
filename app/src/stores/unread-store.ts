@@ -1,62 +1,100 @@
+import { useEffect, useRef } from "react";
 import { create } from "zustand";
+import type { InstanceInfo } from "@shared/types";
 
 const STORAGE_KEY = "relay-unread";
 
-/**
- * Tracks per-instance "last read" timestamps so the sidebar can show
- * status dots only for instances with unseen activity.
- *
- * An instance is "unread" when its `lastActivityAt` exceeds the stored
- * `lastReadAt`. Instances with no entry are treated as read (no dot)
- * to avoid noise on first load / cold start.
- */
-
 interface UnreadState {
-  /** instanceId → timestamp (ms) when the user last viewed the instance */
+  /** Highest server message timestamp seen in each chat. Missing means untracked. */
   lastReadAt: Record<string, number>;
-  /** Mark an instance as read right now. */
-  markRead: (instanceId: string) => void;
-  /** Remove tracking for a deleted instance. */
-  forget: (instanceId: string) => void;
+  markRead: (instanceId: string, timestamp: number) => void;
 }
 
 function load(): Record<string, number> {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) return JSON.parse(raw) ?? {};
   } catch {}
   return {};
 }
 
-function persist(data: Record<string, number>) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-  } catch {}
+// Other tabs and desktop pop-outs share this browser's read state. A stale
+// window must never undo a newer read when it saves a different chat.
+function mergeReads(current: Record<string, number>, incoming: Record<string, number>) {
+  let merged = current;
+  for (const [id, time] of Object.entries(incoming)) {
+    if (!Number.isFinite(time) || (current[id] ?? -1) >= time) continue;
+    if (merged === current) merged = { ...current };
+    merged[id] = time;
+  }
+  return merged;
 }
 
 export const useUnreadStore = create<UnreadState>()((set) => ({
   lastReadAt: load(),
-
-  markRead: (instanceId: string) =>
-    set((s) => {
-      const next = { ...s.lastReadAt, [instanceId]: Date.now() };
-      persist(next);
-      return { lastReadAt: next };
-    }),
-
-  forget: (instanceId: string) =>
-    set((s) => {
-      const next = { ...s.lastReadAt };
-      delete next[instanceId];
-      persist(next);
+  markRead: (id, timestamp) =>
+    set((state) => {
+      if (!Number.isFinite(timestamp) || (state.lastReadAt[id] ?? -1) >= timestamp) return state;
+      const next = mergeReads({ ...state.lastReadAt, [id]: timestamp }, load());
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Keep the in-memory read marker when storage is unavailable.
+      }
       return { lastReadAt: next };
     }),
 }));
 
-/** Selector-friendly unread check — reads from store state directly so
- *  zustand can track the dependency and trigger re-renders. */
-export function selectHasUnread(s: UnreadState, instanceId: string, lastActivityAt: number) {
-  const readAt = s.lastReadAt[instanceId];
-  if (readAt === undefined) return false;
-  return lastActivityAt > readAt;
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    if (event.key !== STORAGE_KEY) return;
+    const incoming = load();
+    useUnreadStore.setState((state) => {
+      const lastReadAt = mergeReads(state.lastReadAt, incoming);
+      return lastReadAt === state.lastReadAt ? state : { lastReadAt };
+    });
+  });
+}
+
+export function selectHasUnread(
+  state: UnreadState,
+  instance: Pick<InstanceInfo, "id" | "lastMessage">,
+) {
+  const readAt = state.lastReadAt[instance.id];
+  const last = instance.lastMessage;
+  return (
+    readAt !== undefined &&
+    last?.from === "assistant" &&
+    last.timestamp > readAt &&
+    !!last.text.trim()
+  );
+}
+
+/** Only acknowledge the chat whose history has actually reached the view. */
+export function useMarkChatRead(
+  id: string | undefined,
+  messageAt: number,
+  synced: boolean,
+  streamedAt = 0,
+) {
+  // The sidebar preview may only arrive at turn end. Remember rendered text
+  // locally until then or until we leave, avoiding a storage write per token.
+  const streamed = useRef(0);
+  useEffect(() => {
+    streamed.current = streamedAt;
+  }, [streamedAt]);
+
+  useEffect(() => {
+    if (!id || !synced) return;
+    const mark = () =>
+      useUnreadStore.getState().markRead(id, Math.max(messageAt, streamed.current));
+    if (document.visibilityState === "visible") mark();
+    // On hide, flush the last visible delta. On return, acknowledge the
+    // content now on screen, including any output received in the background.
+    document.addEventListener("visibilitychange", mark);
+    return () => {
+      document.removeEventListener("visibilitychange", mark);
+      if (document.visibilityState === "visible") mark();
+    };
+  }, [id, messageAt, synced]);
 }

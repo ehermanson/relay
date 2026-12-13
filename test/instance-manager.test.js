@@ -1444,6 +1444,33 @@ describe("InstanceManager", () => {
   });
 
   describe("getHistory", () => {
+    it("keeps streamed child output out of the chat reply preview", () => {
+      const instance = { info: {}, history: [] };
+      const output = (text, agentId) => {
+        const message = {
+          type: "output",
+          text,
+          agentId,
+          isWaiting: false,
+          raw: { itemId: "shared" },
+        };
+        manager.pushHistory(instance, message);
+        return message.replyTimestamp;
+      };
+      assert.equal(output("Visible"), instance.info.lastMessage.timestamp);
+      const visible = { ...instance.info.lastMessage };
+      output("child", "agent");
+      assert.equal(output(" output", "agent"), undefined);
+      assert.deepEqual(instance.info.lastMessage, visible);
+      assert.deepEqual(
+        instance.history.map((entry) => entry.message.text),
+        ["Visible", "child output"],
+      );
+      output("Next");
+      assert.equal(output(" reply"), instance.info.lastMessage.timestamp);
+      assert.equal(instance.info.lastMessage.text, "Next reply");
+    });
+
     it("returns empty history for new instance", async () => {
       const info = manager.createInstance();
       const history = manager.getHistory(info.id);

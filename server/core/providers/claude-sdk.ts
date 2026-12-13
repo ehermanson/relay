@@ -2298,7 +2298,10 @@ class ClaudeSdkSessionImpl extends EventEmitter implements ClaudeSdkSession {
         break;
       }
       case "task_progress": {
-        patch.status = "running";
+        // Late progress is not a restart. A new task_started or task_updated
+        // can explicitly resume this agent.
+        const status = this.agents.get(agentKey)?.status;
+        if (!status || status === "pending" || status === "unknown") patch.status = "running";
         const summary = typeof msg.summary === "string" && msg.summary ? msg.summary : undefined;
         const lastTool =
           typeof msg.last_tool_name === "string" && msg.last_tool_name
@@ -2385,8 +2388,15 @@ class ClaudeSdkSessionImpl extends EventEmitter implements ClaudeSdkSession {
 
     if (agentKey) {
       // The child's model is only visible on its own assistant frames.
-      if (message.model && this.agents.get(agentKey)?.model !== message.model) {
-        this.emitAgentUpdate({ agentId: agentKey, model: message.model, status: "running" });
+      const known = this.agents.get(agentKey);
+      if (message.model && known?.model !== message.model) {
+        this.emitAgentUpdate({
+          agentId: agentKey,
+          model: message.model,
+          ...(!known?.status || known.status === "pending" || known.status === "unknown"
+            ? { status: "running" as const }
+            : {}),
+        });
       }
     } else {
       // Accumulate usage from root frames only, like transcript replay

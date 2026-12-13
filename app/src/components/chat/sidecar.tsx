@@ -11,7 +11,7 @@ import type {
   SessionStats,
   ProviderStatusSummary,
 } from "@shared/types";
-import { findRequestAgentId } from "@/lib/agents";
+import { countActiveAgents, findRequestAgentId } from "@/lib/agents";
 import { MarkdownContent } from "./markdown-content";
 import { FilesPanel } from "./files-panel";
 import { ContextPanel } from "./context-panel";
@@ -239,8 +239,9 @@ export const Sidecar = memo(
     isMobileOverlay,
   }: SidecarProps) {
     const hasTasks = tasks && tasks.length > 0;
-    const agentCount = agents ? Object.keys(agents).length : 0;
-    const hasAgents = agentCount > 0;
+    const hasAgents = agents && Object.keys(agents).length > 0;
+    const pendingAgentId = agents ? findRequestAgentId(pendingRequest, agents) : undefined;
+    const agentCount = agents ? countActiveAgents(agents, pendingAgentId) : 0;
     const hasFiles = files && files.length > 0;
     const hasPlan = !!planContent;
     const hasStats = !!stats && (stats.inputTokens > 0 || stats.outputTokens > 0);
@@ -286,7 +287,7 @@ export const Sidecar = memo(
             items={items}
             instanceId={instanceId}
             provider={provider}
-            pendingAgentId={findRequestAgentId(pendingRequest, agents)}
+            pendingAgentId={pendingAgentId}
             onStopAgent={onStopAgent}
           />
         );

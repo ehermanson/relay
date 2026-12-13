@@ -3,6 +3,8 @@ import type { AgentInfo, ProviderRequest } from "@shared/types";
 import type { ChatItem, MergedActivity } from "@/lib/chat-types";
 import { mergeAgentInfo } from "@shared/agent-info";
 import {
+  agentDisplayStatus,
+  countActiveAgents,
   buildAgentAnchorIndex,
   buildAgentTree,
   deriveAgentLastActivity,
@@ -23,6 +25,52 @@ const toolUse = (toolUseId: string, description = "Spawning agent"): MergedActiv
     toolUseId,
     description,
   }) as MergedActivity;
+
+describe("Agents badges", () => {
+  it("counts active work and distinguishes a parked agent from a request for input", () => {
+    const agents: Record<string, AgentInfo> = {
+      a: { agentId: "a", status: "completed" },
+      b: { agentId: "b", status: "waiting" },
+      c: { agentId: "c", status: "running" },
+      d: { agentId: "d", status: "pending" },
+      e: { agentId: "e", status: "failed" },
+      f: { agentId: "f", status: "stopped" },
+      g: { agentId: "g" },
+    };
+    expect(countActiveAgents(agents)).toBe(2);
+    expect(agentDisplayStatus(agents.b)).toBe("waiting");
+    expect(agentDisplayStatus(agents.b, "b")).toBe("needs_input");
+    expect(countActiveAgents(agents, "b")).toBe(3);
+    expect(countActiveAgents(agents, "c")).toBe(2);
+    expect(agentDisplayStatus(agents.c, "c")).toBe("needs_input");
+    expect(agentDisplayStatus(agents.a, "a")).toBe("completed");
+    expect(countActiveAgents({ a: agents.a, b: agents.b })).toBe(0);
+  });
+
+  it("clears a failed turn's result when the same agent is reopened", () => {
+    const failed: AgentInfo = {
+      agentId: "a",
+      name: "Research",
+      status: "failed",
+      resultIsError: true,
+      result: "failure",
+      endedAt: 1,
+      statusDetail: "error",
+    };
+    const next = mergeAgentInfo(failed, { agentId: "a", status: "running" });
+    expect(next).toEqual({ agentId: "a", name: "Research", status: "running" });
+    expect(
+      agentDisplayStatus(
+        mergeAgentInfo(next, { agentId: "a", status: "completed", result: "success" }),
+      ),
+    ).toBe("completed");
+    expect(
+      agentDisplayStatus(
+        mergeAgentInfo(failed, { agentId: "a", status: "completed", result: "success" }),
+      ),
+    ).toBe("completed");
+  });
+});
 
 describe("mergeAgentInfo", () => {
   it("returns a copy of the update on first sighting without injecting defaults", () => {

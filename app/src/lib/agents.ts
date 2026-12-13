@@ -62,7 +62,7 @@ export function isAgentTerminal(status: AgentLifecycle | undefined): boolean {
 
 /** True for lifecycles that should stay visible while a card is collapsed. */
 export function isAgentAttention(agent: AgentInfo): boolean {
-  return agent.status === "failed" || agent.status === "waiting" || !!agent.resultIsError;
+  return agent.status === "failed" || !!agent.resultIsError;
 }
 
 const EMPTY_ANCHOR_INDEX: ReadonlyMap<string, string> = new Map();
@@ -285,10 +285,25 @@ export function getChildAgents(agents: Record<string, AgentInfo>, agentId: strin
   return Object.values(agents).filter((a) => a.parentAgentId === agentId);
 }
 
-/** Count of agents still active, for header badges. */
-export function countActiveAgents(agents: Record<string, AgentInfo>): number {
+// A provider may park an agent between turns. Only an outstanding request
+// attributed to this agent is evidence that the user needs to respond.
+export type AgentDisplayStatus = AgentLifecycle | "needs_input";
+export function agentDisplayStatus(agent: AgentInfo, pendingAgentId?: string): AgentDisplayStatus {
+  if (pendingAgentId === agent.agentId && !isAgentTerminal(agent.status)) return "needs_input";
+  if (agent.resultIsError && (!agent.status || agent.status === "completed")) return "failed";
+  return agent.status ?? "unknown";
+}
+
+/** Count current work for the header and sidecar tab. Keep past rows browsable. */
+export function countActiveAgents(
+  agents: Record<string, AgentInfo>,
+  pendingAgentId?: string,
+): number {
   let n = 0;
-  for (const agent of Object.values(agents)) if (isAgentActive(agent.status)) n++;
+  for (const agent of Object.values(agents)) {
+    const status = agentDisplayStatus(agent, pendingAgentId);
+    if (status === "running" || status === "pending" || status === "needs_input") n++;
+  }
   return n;
 }
 

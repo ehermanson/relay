@@ -2686,7 +2686,8 @@ export class InstanceManager extends EventEmitter {
       }
     }
     const moved = this.artifacts.followChatIntoWorkstream([...family], workstreamId);
-    if (moved > 0) this.emit("artifacts:changed", "*");
+    // Membership alone changes the list even when no artifacts moved.
+    this.emit("artifacts:changed", "*");
     return moved;
   }
 
@@ -6410,6 +6411,13 @@ export class InstanceManager extends EventEmitter {
     return { ...instance.info };
   }
 
+  // Only overlay updates actually received from the current session. The
+  // instance's full agent map also contains potentially older transcript data.
+  private readonly liveAgentUpdates = new WeakMap<
+    ProviderSession,
+    Map<string, { agent: AgentInfo; statusAt: number }>
+  >();
+
   getHistory(id: string): HistoryEntry[] {
     const instance = this.instances.get(id);
     if (!instance) throw new Error(`Instance ${id} not found`);
@@ -6437,6 +6445,34 @@ export class InstanceManager extends EventEmitter {
     );
 
     const history = this.mergeSessionEvents(id, this.ownHistory(instance, parsed.history));
+    // A full replay advances the client's cursor past live updates. Mirror
+    // the provider state here too, even if the transcript is still catching up.
+    // Relay tasks already come from the authoritative delegated_tasks table.
+    const updates = instance.process && this.liveAgentUpdates.get(instance.process);
+    if (updates?.size) {
+      const remaining = new Map(updates);
+      for (let i = history.length - 1; i >= 0 && remaining.size; i--) {
+        const entry = history[i];
+        const message = entry.message;
+        if (message.type !== "agent_update") continue;
+        const live = remaining.get(message.agent.agentId);
+        if (!live) continue;
+        remaining.delete(live.agent.agentId);
+        // A final report can appear only in the transcript. A later model
+        // or usage patch must not make an old running status win over it.
+        const newerTranscript = message.agent.status && entry.timestamp > live.statusAt;
+        const agent = newerTranscript
+          ? mergeAgentInfo(live.agent, message.agent)
+          : mergeAgentInfo(message.agent, live.agent);
+        history[i] = { ...entry, message: { ...message, agent } };
+      }
+      for (const { agent } of remaining.values()) {
+        history.push({
+          timestamp: history.at(-1)?.timestamp ?? agent.startedAt ?? instance.info.createdAt,
+          message: { type: "agent_update", agent },
+        });
+      }
+    }
     const files = this.withDetectedFileChanges(
       id,
       this.withAgentFileChanges(
@@ -6446,6 +6482,15 @@ export class InstanceManager extends EventEmitter {
       ),
     );
 
+    // Reopening the chat reparses tool records, which lack the latest Git
+    // verdict. Preserve it for known paths until the next stats pass.
+    for (const file of files?.values() ?? []) {
+      const known = instance.files?.get(file.path);
+      if (known?.unchanged === undefined || known.editCount !== file.editCount) continue;
+      file.unchanged = known.unchanged;
+      file.additions = known.additions;
+      file.deletions = known.deletions;
+    }
     if (instance.hydrated) {
       instance.history = history;
       instance.tasks = parsed.tasks.size > 0 ? parsed.tasks : undefined;
@@ -11673,6 +11718,9 @@ export class InstanceManager extends EventEmitter {
             const known = previous?.get(file.path);
             live.files.set(file.path, {
               ...file,
+              unchanged:
+                file.unchanged ??
+                (known?.editCount === file.editCount ? known?.unchanged : undefined),
               additions: file.additions ?? known?.additions,
               deletions: file.deletions ?? known?.deletions,
             });
@@ -12146,6 +12194,14 @@ export class InstanceManager extends EventEmitter {
           if (this.shuttingDown || live.process !== proc) return;
           this.noteManagedProcessActivity(live);
           this.mergeInstanceAgent(live, message.agent);
+          let updates = this.liveAgentUpdates.get(proc);
+          if (!updates) this.liveAgentUpdates.set(proc, (updates = new Map()));
+          const patch = message.agent;
+          const prior = updates.get(patch.agentId);
+          updates.set(patch.agentId, {
+            agent: mergeAgentInfo(prior?.agent, patch),
+            statusAt: patch.status ? Date.now() : (prior?.statusAt ?? 0),
+          });
           this.pushHistory(live, message);
           live.info.lastActivityAt = Date.now();
           this.dbSave(live);
@@ -12823,8 +12879,13 @@ export class InstanceManager extends EventEmitter {
       // a newer list also scheduled its own trailing pass.
       for (const [path, stats] of snapshot) {
         const file = live.files.get(path);
-        if (!file) continue;
-        if (file.additions !== stats.additions || file.deletions !== stats.deletions) {
+        if (!file || file.editCount !== stats.editCount) continue;
+        if (
+          file.unchanged !== stats.unchanged ||
+          file.additions !== stats.additions ||
+          file.deletions !== stats.deletions
+        ) {
+          file.unchanged = stats.unchanged;
           file.additions = stats.additions;
           file.deletions = stats.deletions;
           changed = true;
@@ -12846,6 +12907,8 @@ export class InstanceManager extends EventEmitter {
       const known = previous?.get(file.path);
       next.set(file.path, {
         ...file,
+        unchanged:
+          file.unchanged ?? (known?.editCount === file.editCount ? known?.unchanged : undefined),
         additions: file.additions ?? known?.additions,
         deletions: file.deletions ?? known?.deletions,
       });
@@ -13164,6 +13227,7 @@ export class InstanceManager extends EventEmitter {
         if (
           last &&
           last.message.type === "output" &&
+          last.message.agentId === message.agentId &&
           last.raw !== null &&
           typeof last.raw === "object" &&
           (last.raw as Record<string, unknown>).itemId === itemId
@@ -13172,7 +13236,8 @@ export class InstanceManager extends EventEmitter {
           const lastOut = last.message as OutputMessage;
           lastOut.text = (lastOut.text ?? "") + ((message as OutputMessage).text ?? "");
           last.timestamp = now;
-          if (lastOut.text.trim()) {
+          if (!message.agentId && lastOut.text.trim()) {
+            message.replyTimestamp = now;
             instance.info.lastMessage = { text: lastOut.text, from: "assistant", timestamp: now };
           }
           return;
@@ -13204,7 +13269,14 @@ export class InstanceManager extends EventEmitter {
       };
     } else if (message.type === "output") {
       const output = message as OutputMessage;
-      if (output.text && output.text.trim() && !output.isWaiting && !output.agentId) {
+      if (
+        output.text &&
+        output.text.trim() &&
+        !output.isWaiting &&
+        !output.agentId &&
+        !output.thinking
+      ) {
+        output.replyTimestamp = now;
         instance.info.lastMessage = {
           text: output.text,
           from: "assistant",

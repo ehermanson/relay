@@ -42,7 +42,7 @@ export function SidecarShell({
       }
     >
       <div className="flex shrink-0 items-center border-b border-border/60">
-        <div className="flex min-w-0 flex-1 items-stretch">
+        <div className="flex min-w-0 flex-1 flex-wrap items-stretch">
           {tabs.map((tab) => {
             const isActive = tab.key === effectiveTab;
             const isSingle = tabs.length === 1;
@@ -51,7 +51,7 @@ export function SidecarShell({
                 key={tab.key}
                 type="button"
                 onClick={() => !isSingle && onActiveTabChange(tab.key)}
-                className={`relative flex min-w-0 items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
+                className={`relative flex min-w-max items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
                   isSingle
                     ? "cursor-default border-transparent text-text-bright"
                     : isActive

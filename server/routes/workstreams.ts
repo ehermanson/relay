@@ -180,6 +180,7 @@ export function registerWorkstreamRoutes(app: Hono<AppEnv>, deps: HttpDeps): voi
     if (!db().deleteWorkstream(c.req.param("id"))) {
       return c.json({ error: "Workstream not found" }, 404);
     }
+    instanceManager.emit("artifacts:changed", "*");
     return c.json({ success: true });
   });
 
@@ -199,6 +200,7 @@ export function registerWorkstreamRoutes(app: Hono<AppEnv>, deps: HttpDeps): voi
       // Its chat-scoped artifacts follow it into the Workstream.
       if (workstreamId)
         instanceManager.moveChatArtifactsIntoWorkstream(c.req.param("id"), workstreamId);
+      else instanceManager.emit("artifacts:changed", "*");
       // A chat that hasn't been sent anything yet restarts its unused session,
       // so its first turn already has (or no longer has) the Workstream.
       await instanceManager.refreshUnusedSessionWorkstream(c.req.param("id"));

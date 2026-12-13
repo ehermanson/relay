@@ -1,5 +1,5 @@
 import { InactiveChatCache, estimateRetainedBytes } from "@/lib/inactive-chat-cache";
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import type {
   ServerMessage,
   ActivityMessage,
@@ -657,6 +657,7 @@ interface State {
    * whether it exists.
    */
   hasRawHistory: boolean;
+  lastReplyAt?: number;
   /** Last replay cursor seen for this instance */
   lastSeenSequence: number;
   /** Server replay epoch tied to the current buffered event stream */
@@ -679,6 +680,7 @@ type Action =
       isWaiting: boolean;
       thinking?: string;
       modelTimestamp?: number;
+      replyTimestamp?: number;
       aborted?: boolean;
       eventSequence?: number;
       /** Delegated-agent attribution — routes to `agentItems[agentId]`. */
@@ -928,6 +930,7 @@ function coreReducer(state: State, action: Action): State {
           return {
             ...state,
             items,
+            lastReplyAt: action.replyTimestamp ?? state.lastReplyAt,
             isProcessing: false,
             showThinkingIndicator: false,
             lastActivity: null,
@@ -938,6 +941,7 @@ function coreReducer(state: State, action: Action): State {
         return {
           ...state,
           items,
+          lastReplyAt: action.replyTimestamp ?? state.lastReplyAt,
           isProcessing: true,
           showThinkingIndicator: false,
           lastActivity: buildLiveActivity(
@@ -1489,6 +1493,7 @@ export function useInstanceMessages() {
               isWaiting: message.isWaiting,
               thinking: message.thinking,
               modelTimestamp: message.modelTimestamp,
+              replyTimestamp: message.replyTimestamp,
               aborted: message.aborted,
               eventSequence: message.eventSequence,
               agentId: message.agentId,
@@ -1680,10 +1685,18 @@ export function useInstanceMessages() {
     agentItems: state.agentItems,
     hasLoadedHistory: state.hasLoadedHistory,
     hasSyncedHistory: state.hasSyncedHistory,
+    historyInstanceId: currentId,
+    lastReplyAt: state.lastReplyAt,
     isProcessing: state.isProcessing,
     showThinkingIndicator: state.showThinkingIndicator,
     currentTasks: state.currentTasks,
     currentFiles: state.currentFiles,
+    // The badge, file tree and review picker must describe the same paths.
+    // Missing line counts can also mean binary, non-Git or still pending.
+    sidecarFiles: useMemo(
+      () => state.currentFiles?.filter((file) => !file.unchanged) ?? null,
+      [state.currentFiles],
+    ),
     lastActivity: state.lastActivity,
     processingStartedAt: state.processingStartedAt,
     rawHistory,

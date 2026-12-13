@@ -95,7 +95,7 @@ interface SidecarTogglesProps {
 
 function CountBadge({ count }: { count: number }) {
   return (
-    <span className="absolute -right-1 -top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-accent px-0.5 text-[0.5625rem] font-semibold leading-none text-white">
+    <span className="absolute -right-1 -top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-surface-hover px-0.5 text-[0.5625rem] font-semibold leading-none text-text tabular-nums">
       {count}
     </span>
   );
@@ -158,6 +158,7 @@ function SidecarToggles({
                 <Button
                   variant="icon"
                   toggled={isShowing("tasks")}
+                  aria-label={`Tasks, ${tasksCount} total`}
                   onClick={() => onSelectTab("tasks")}
                   className="relative shrink-0"
                 >
@@ -167,10 +168,13 @@ function SidecarToggles({
               </Tooltip>
             )}
             {hasAgentsContent && (
-              <Tooltip content={isShowing("agents") ? "Hide agents" : "Show agents"}>
+              <Tooltip
+                content={`${isShowing("agents") ? "Hide" : "Show"} agents · ${agentsCount} active`}
+              >
                 <Button
                   variant="icon"
                   toggled={isShowing("agents")}
+                  aria-label={`Agents, ${agentsCount} active`}
                   onClick={() => onSelectTab("agents")}
                   className="relative shrink-0"
                 >
@@ -184,6 +188,7 @@ function SidecarToggles({
                 <Button
                   variant="icon"
                   toggled={isShowing("files")}
+                  aria-label={`Files, ${filesCount} total`}
                   onClick={() => onSelectTab("files")}
                   className="relative shrink-0"
                 >
@@ -267,13 +272,12 @@ function SidecarToggles({
             <Tooltip content="Sidecar">
               <Button
                 variant="icon"
+                aria-label={`Open sidecar, ${sidecarContentCount} ${sidecarContentCount === 1 ? "tab" : "tabs"}`}
                 onClick={onOpenMobileSidecar}
                 className="relative h-9 w-9 shrink-0 rounded-lg"
               >
                 <LayoutGrid size={17} strokeWidth={2} />
-                <span className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-claude px-0.5 text-[0.5625rem] font-semibold leading-none text-white">
-                  {sidecarContentCount}
-                </span>
+                <CountBadge count={sidecarContentCount} />
               </Button>
             </Tooltip>
           )

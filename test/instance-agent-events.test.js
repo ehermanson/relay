@@ -10,7 +10,7 @@ import "./test-env.js";
 import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { InstanceManager } from "../dist/server/core/instance-manager.js";
@@ -80,6 +80,77 @@ describe("live delegated-agent frames", () => {
     assert.equal(instance.info.status, "processing");
     return { manager, proc, instance, id: info.id };
   }
+
+  it("keeps the latest agent state on full replay when the transcript lags", async () => {
+    const { manager, proc, instance, id } = await bootChat();
+    instance.jsonlPath = join(instance.info.workingDirectory, "session.jsonl");
+    writeFileSync(
+      instance.jsonlPath,
+      JSON.stringify({
+        type: "assistant",
+        timestamp: new Date().toISOString(),
+        message: {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "agent-a",
+              name: "Agent",
+              input: { description: "Inspect files" },
+            },
+          ],
+        },
+      }) + "\n",
+    );
+    assert.equal(
+      manager.getHistory(id).find((e) => e.message.type === "agent_update").message.agent.status,
+      "pending",
+    );
+    for (const agent of [
+      { agentId: "agent-a", status: "completed" },
+      { agentId: "agent-b", status: "running" },
+    ]) {
+      proc.emit("agentUpdate", { type: "agent_update", agent });
+    }
+    await tick();
+    const updates = manager.getHistory(id).filter((e) => e.message.type === "agent_update");
+    assert.deepEqual(
+      updates.map((e) => [e.message.agent.agentId, e.message.agent.status]),
+      [
+        ["agent-a", "completed"],
+        ["agent-b", "running"],
+      ],
+    );
+
+    proc.emit("agentUpdate", {
+      type: "agent_update",
+      agent: { agentId: "agent-a", status: "running" },
+    });
+    await tick();
+    appendFileSync(
+      instance.jsonlPath,
+      JSON.stringify({
+        type: "user",
+        timestamp: new Date().toISOString(),
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "agent-a", content: "Done" }],
+        },
+        toolUseResult: { status: "completed", content: [{ type: "text", text: "Done" }] },
+      }) + "\n",
+    );
+    await tick();
+    proc.emit("agentUpdate", {
+      type: "agent_update",
+      agent: { agentId: "agent-a", model: "updated" },
+    });
+    await tick();
+    const last = manager
+      .getHistory(id)
+      .findLast((e) => e.message.type === "agent_update" && e.message.agent.agentId === "agent-a");
+    assert.equal(last.message.agent.status, "completed");
+    assert.equal(last.message.agent.model, "updated");
+  });
 
   it("child output/activity never flips an idle chat back to processing", async () => {
     const { manager, proc, instance, id } = await bootChat();

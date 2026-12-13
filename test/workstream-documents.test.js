@@ -539,6 +539,19 @@ describe("workstream document routes and unused sessions", () => {
     assert.equal((await call("GET", `/api/workstreams/${id}/documents/file`)).status, 404);
   });
 
+  it("refreshes artifact scope even when membership changes move no artifacts", async () => {
+    const id = await linkedWorkstream();
+    const chat = manager.createInstance({ provider: "claude" });
+    const updates = [];
+    manager.on("artifacts:changed", (scope) => updates.push(scope));
+    const url = `/api/instances/${chat.id}/workstream`;
+    await call("POST", url, { workstreamId: id });
+    await call("POST", url, { workstreamId: null });
+    await call("POST", url, { workstreamId: id });
+    await call("DELETE", `/api/workstreams/${id}`);
+    assert.deepEqual(updates, ["*", "*", "*", "*"]);
+  });
+
   it("restarts an unused session when its chat joins or leaves a workstream", async () => {
     const id = await linkedWorkstream();
     const chat = manager.createInstance({ provider: "claude" });

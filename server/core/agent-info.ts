@@ -11,6 +11,25 @@ import type { AgentInfo, HistoryEntry } from "#core/types.js";
 /** Sparse-upsert merge: omitted/undefined patch fields keep the previous value; `usage` merges field-wise. */
 export function mergeAgentInfo(prev: AgentInfo | undefined, patch: AgentInfo): AgentInfo {
   const merged: AgentInfo = { ...(prev ?? { agentId: patch.agentId }) };
+  // A reopened task keeps its identity, but the previous outcome must not
+  // mark a later successful turn as an error. Metadata-only updates stay sparse.
+  const hadOutcome =
+    prev?.status === "failed" ||
+    prev?.status === "completed" ||
+    prev?.status === "stopped" ||
+    prev?.resultIsError;
+  if (
+    hadOutcome &&
+    (patch.status === "running" ||
+      patch.status === "pending" ||
+      (patch.status === "completed" && prev?.status === "failed"))
+  ) {
+    delete merged.endedAt;
+    delete merged.result;
+    delete merged.resultIsError;
+    delete merged.statusDetail;
+    delete merged.lastActivity;
+  }
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
     if (key === "usage" && prev?.usage && value && typeof value === "object") {

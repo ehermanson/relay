@@ -1,11 +1,9 @@
-import type { AgentLifecycle } from "@shared/types";
+import type { AgentDisplayStatus } from "@/lib/agents";
 import { Spinner } from "@/components/ui/spinner";
 import { StatusDot, type StatusDotVariant } from "@/components/ui/status-dot";
 
 interface AgentStatusBadgeProps {
-  status?: AgentLifecycle;
-  /** Completed-with-error results read as failures. */
-  resultIsError?: boolean;
+  status?: AgentDisplayStatus;
   /** `dot` renders only the indicator (avatars); `badge` adds the label. */
   variant?: "badge" | "dot";
   className?: string;
@@ -26,18 +24,16 @@ interface StatusPresentation {
  * shown as such — never promoted to "done" or "running" by guesswork.
  */
 export function getAgentStatusPresentation(
-  status: AgentLifecycle | undefined,
-  resultIsError?: boolean,
+  status: AgentDisplayStatus | undefined,
 ): StatusPresentation {
-  if (resultIsError && (status === "completed" || status === undefined)) {
-    return { label: "Error", badge: "error", dot: "error" };
-  }
   switch (status) {
     case "running":
       return { label: "Running", badge: "claude", dot: "active", spinner: true };
     case "pending":
       return { label: "Queued", badge: "default", dot: "default", muted: true };
     case "waiting":
+      return { label: "Waiting", badge: "default", dot: "default", muted: true };
+    case "needs_input":
       return { label: "Needs input", badge: "warning", dot: "active" };
     case "completed":
       return { label: "Done", badge: "success", dot: "success" };
@@ -70,11 +66,10 @@ const TEXT_COLOR: Record<BadgeVariant, string> = {
  */
 export function AgentStatusBadge({
   status,
-  resultIsError,
   variant = "badge",
   className = "",
 }: AgentStatusBadgeProps) {
-  const p = getAgentStatusPresentation(status, resultIsError);
+  const p = getAgentStatusPresentation(status);
 
   if (variant === "dot") {
     if (p.spinner) return <Spinner size={10} className={`text-claude ${className}`} />;

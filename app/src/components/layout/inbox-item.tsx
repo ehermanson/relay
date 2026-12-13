@@ -165,7 +165,7 @@ export function InboxItem({ entry, isActive, activeChatId, hideWorkstream }: Inb
     else if (e.key === "Escape") setEditing(false);
   };
 
-  const unread = useUnreadStore((s) => selectHasUnread(s, instance.id, instance.lastActivityAt));
+  const unread = useUnreadStore((s) => selectHasUnread(s, instance));
   const rowStatus = getChatRowStatus(instance, unread);
   const recencyAt = getChatSortTimestamp(instance);
   const modelLabel = resolveModelLabel(entry);

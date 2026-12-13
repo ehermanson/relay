@@ -45,7 +45,7 @@ Right now, the main supported providers are:
 - Keep drafting during a connection interruption. Messages sent while disconnected are saved with attachments on this device and delivered when Relay reconnects while the app is open. If delivery is uncertain, Relay asks you to check the chat before retrying.
 - Enable background notifications in **Settings → General** for chats that finish or need input. On iPhone and iPad, install Relay to the Home Screen first; browser push also requires a secure connection.
 - Respond to approval requests and other agent prompts from the browser
-- Follow delegated work: subagents show up as collapsed cards where they were spawned (name, model when known, status, result) and in an Agents sidecar; agent-to-agent reports are never shown as your own messages
+- Follow delegated work: subagents show up as collapsed cards where they were spawned (name, model when known, status, result) and in an Agents sidecar. Its badge counts queued and running agents plus those requesting your input. Finished agents stay available in the panel. Agent-to-agent reports are never shown as your own messages.
 - Start review chats for a branch or for the files changed in a chat
 - Take a tangent ("btw") in an aside: a read-only fork of the chat that sees its full context, lives in the sidecar, and never adds to the main conversation (`/btw <message>` in the composer)
 - Browse project tasks, plans, installed skills, docs, and usage stats

@@ -1,5 +1,6 @@
 import { InstanceHeader } from "@/components/chat/instance-header";
 import { useInstanceViewContext } from "@/components/chat/instance-view-context";
+import { countActiveAgents, findRequestAgentId } from "@/lib/agents";
 import { getPopoutPath } from "@/lib/desktop";
 
 export function InstanceViewHeader() {
@@ -13,11 +14,14 @@ export function InstanceViewHeader() {
     <InstanceHeader
       instance={shared.instance}
       isMobile={shared.isMobile}
-      activeTab={shared.activeTab}
+      activeTab={shared.effectiveTab ?? shared.activeTab}
       isOpen={shared.isSidecarOpen}
       tasksCount={shared.tasksCount}
       filesCount={shared.filesCount}
-      agentsCount={Object.keys(shared.agents).length}
+      agentsCount={countActiveAgents(
+        shared.agents,
+        findRequestAgentId(shared.instance.pendingPermission, shared.agents),
+      )}
       hasAgentsContent={shared.hasAgentsContent}
       hasPlanContent={shared.hasPlanContent}
       hasReviewContent={shared.hasReviewContent}
@@ -29,7 +33,11 @@ export function InstanceViewHeader() {
       hasStats={shared.hasStats}
       sidecarContentCount={shared.sidecarContentCount}
       loadingSidecarActions={shared.isLoadingSession}
-      onSelectTab={actions.selectTab}
+      onSelectTab={(tab) => {
+        // A fallback panel can be visible while another tab is remembered.
+        if (shared.showDesktopSidecar && shared.effectiveTab === tab) actions.closeSidecar();
+        else actions.selectTab(tab);
+      }}
       onOpenDebug={() => actions.setShowDebugPaste(true)}
       onDelete={() => actions.setConfirmDelete(true)}
       onOpenMobileSidecar={() => actions.setSidecarMobileOpen(true)}

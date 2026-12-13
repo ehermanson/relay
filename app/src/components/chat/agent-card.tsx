@@ -2,7 +2,13 @@ import { useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ChevronRight, ShieldAlert } from "lucide-react";
 import type { AgentInfo } from "@shared/types";
-import { getAgentLastActivity, getAgentSubtitle, getAgentTitle, isAgentActive } from "@/lib/agents";
+import {
+  agentDisplayStatus,
+  getAgentLastActivity,
+  getAgentSubtitle,
+  getAgentTitle,
+  isAgentActive,
+} from "@/lib/agents";
 import { AgentStatusBadge } from "@/components/chat/agent-status-badge";
 import { AgentStopButton } from "@/components/chat/agent-stop-button";
 import { AgentAvatar } from "@/components/chat/agent-avatar";
@@ -113,7 +119,7 @@ export function AgentCard({
               </span>
             )}
           </span>
-          <AgentStatusBadge status={agent.status} resultIsError={agent.resultIsError} />
+          <AgentStatusBadge status={agentDisplayStatus(agent, ctx?.pendingAgentId)} />
           <ChevronRight
             size={12}
             className={`shrink-0 text-muted/40 transition-transform duration-200 group-hover/agent:text-muted/70 ${

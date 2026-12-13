@@ -11,7 +11,6 @@
 
 import { Bot } from "lucide-react";
 import type { AgentInfo } from "@shared/types";
-import { isAgentActive } from "@/lib/agents";
 
 export interface AgentAccent {
   /** Foreground text/glyph colour. */
@@ -29,13 +28,55 @@ export interface AgentAccent {
 // chart-5 is red (reads as an error state) and is deliberately skipped so an
 // agent's identity colour can never be mistaken for a failure.
 const AGENT_ACCENTS: AgentAccent[] = [
-  { text: "text-chart-1", softBg: "bg-chart-1/15", ring: "ring-chart-1/30", rail: "bg-chart-1/50", railBorder: "border-chart-1/45" },
-  { text: "text-chart-2", softBg: "bg-chart-2/15", ring: "ring-chart-2/30", rail: "bg-chart-2/50", railBorder: "border-chart-2/45" },
-  { text: "text-chart-3", softBg: "bg-chart-3/15", ring: "ring-chart-3/30", rail: "bg-chart-3/50", railBorder: "border-chart-3/45" },
-  { text: "text-chart-4", softBg: "bg-chart-4/15", ring: "ring-chart-4/30", rail: "bg-chart-4/50", railBorder: "border-chart-4/45" },
-  { text: "text-chart-6", softBg: "bg-chart-6/15", ring: "ring-chart-6/30", rail: "bg-chart-6/50", railBorder: "border-chart-6/45" },
-  { text: "text-chart-7", softBg: "bg-chart-7/15", ring: "ring-chart-7/30", rail: "bg-chart-7/50", railBorder: "border-chart-7/45" },
-  { text: "text-chart-8", softBg: "bg-chart-8/15", ring: "ring-chart-8/30", rail: "bg-chart-8/50", railBorder: "border-chart-8/45" },
+  {
+    text: "text-chart-1",
+    softBg: "bg-chart-1/15",
+    ring: "ring-chart-1/30",
+    rail: "bg-chart-1/50",
+    railBorder: "border-chart-1/45",
+  },
+  {
+    text: "text-chart-2",
+    softBg: "bg-chart-2/15",
+    ring: "ring-chart-2/30",
+    rail: "bg-chart-2/50",
+    railBorder: "border-chart-2/45",
+  },
+  {
+    text: "text-chart-3",
+    softBg: "bg-chart-3/15",
+    ring: "ring-chart-3/30",
+    rail: "bg-chart-3/50",
+    railBorder: "border-chart-3/45",
+  },
+  {
+    text: "text-chart-4",
+    softBg: "bg-chart-4/15",
+    ring: "ring-chart-4/30",
+    rail: "bg-chart-4/50",
+    railBorder: "border-chart-4/45",
+  },
+  {
+    text: "text-chart-6",
+    softBg: "bg-chart-6/15",
+    ring: "ring-chart-6/30",
+    rail: "bg-chart-6/50",
+    railBorder: "border-chart-6/45",
+  },
+  {
+    text: "text-chart-7",
+    softBg: "bg-chart-7/15",
+    ring: "ring-chart-7/30",
+    rail: "bg-chart-7/50",
+    railBorder: "border-chart-7/45",
+  },
+  {
+    text: "text-chart-8",
+    softBg: "bg-chart-8/15",
+    ring: "ring-chart-8/30",
+    rail: "bg-chart-8/50",
+    railBorder: "border-chart-8/45",
+  },
 ];
 
 function hashKey(key: string): number {
@@ -67,7 +108,7 @@ interface AgentAvatarProps {
 export function AgentAvatar({ agent, size = 22, className = "" }: AgentAvatarProps) {
   const accent = getAgentAccent(agent);
   const initial = getAgentInitial(agent);
-  const active = isAgentActive(agent.status);
+  const active = agent.status === "running" || agent.status === "pending";
   return (
     <span
       aria-hidden

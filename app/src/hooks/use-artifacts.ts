@@ -97,7 +97,8 @@ export function useArtifactChangeSubscription(): void {
   useEffect(
     () =>
       addMessageHandler((message) => {
-        if (message.type === "artifacts_changed") {
+        // A reconnect may have missed changes to the chat's Workstream.
+        if (message.type === "artifacts_changed" || message.type === "connected") {
           void queryClient.invalidateQueries({
             queryKey: ["artifacts"],
             predicate: (query) => query.queryKey[1] !== "source",

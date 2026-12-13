@@ -18,7 +18,7 @@
 import { existsSync, readFileSync, statSync, realpathSync, lstatSync, rmSync } from "fs";
 import { open, readFile } from "fs/promises";
 import { tmpdir } from "os";
-import { join, resolve, dirname } from "path";
+import { join, resolve, dirname, relative, sep } from "path";
 
 import type { FileChange } from "#core/types.js";
 import { relayDir } from "#core/config.js";
@@ -1161,14 +1161,15 @@ async function resolveBaseRef(cwd: string, opts?: DiffBaseOptions): Promise<stri
 }
 
 /** Untracked (not ignored) files, relative to the repo root. */
-async function getUntrackedFiles(cwd: string): Promise<string[]> {
+async function getUntrackedFiles(cwd: string, strict = false): Promise<string[]> {
   try {
     const { stdout } = await runGit(
       ["ls-files", "--others", "--exclude-standard", "--full-name", "-z"],
       readOnly(cwd, "git ls-files"),
     );
     return stdout.split("\0").filter(Boolean);
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     return [];
   }
 }
@@ -1286,6 +1287,7 @@ export async function getFileDiff(
  */
 export function parseNumstatZ(
   output: string,
+  changedPaths?: Set<string>,
 ): Map<string, { additions: number; deletions: number }> {
   const result = new Map<string, { additions: number; deletions: number }>();
   const tokens = output.split("\0");
@@ -1303,7 +1305,9 @@ export function parseNumstatZ(
       path = tokens[i + 2] ?? "";
       i += 2;
     }
-    if (!path || added === "-" || deleted === "-") continue;
+    if (!path) continue;
+    changedPaths?.add(path);
+    if (added === "-" || deleted === "-") continue;
     result.set(path, { additions: Number(added) || 0, deletions: Number(deleted) || 0 });
   }
   return result;
@@ -1327,26 +1331,30 @@ export async function enrichDiffStats(
       ...readOnly(cwd, "git diff --numstat", GIT_TIMEOUTS.normal),
       maxOutputBytes: MAX_DIFF_BYTES,
     });
-    for (const [relPath, counts] of parseNumstatZ(stdout)) {
-      const file = files.get(join(repoRoot, relPath));
-      if (file) {
-        file.additions = counts.additions;
-        file.deletions = counts.deletions;
-      }
-    }
-
-    for (const relPath of await getUntrackedFiles(cwd)) {
-      const absPath = join(repoRoot, relPath);
-      const file = files.get(absPath);
-      if (!file) continue;
+    // Absence means reverted only after both reads succeed. Binary files
+    // have a path but no numeric stats, and empty files can have 0/0.
+    const untracked = new Set(await getUntrackedFiles(repoRoot, true));
+    const changed = new Set<string>();
+    const stats = parseNumstatZ(stdout, changed);
+    const spelledRoot = resolve(cwd, relative(realpathSync(cwd), repoRoot));
+    for (const file of files.values()) {
+      const absolute = resolve(cwd, file.path);
+      const root = [repoRoot, spelledRoot].find((dir) => absolute.startsWith(dir + sep));
+      if (!root) continue;
+      const path = relative(root, absolute).split(sep).join("/");
+      const counts = stats.get(path);
+      file.additions = counts?.additions;
+      file.deletions = counts?.deletions;
+      file.unchanged = !changed.has(path) && !untracked.has(path);
+      if (!untracked.has(path)) continue;
       try {
-        if (await isBinaryFile(absPath)) continue;
-        const content = await readFile(absPath, "utf8");
+        if (await isBinaryFile(absolute)) continue;
+        const content = await readFile(absolute, "utf8");
         file.additions =
           content.length === 0 ? 0 : content.split("\n").length - (content.endsWith("\n") ? 1 : 0);
         file.deletions = 0;
       } catch {
-        // skip unreadable files
+        // Still changed even if we could not count lines.
       }
     }
   } catch {

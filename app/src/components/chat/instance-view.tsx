@@ -21,7 +21,7 @@ import { useResizablePanel } from "@/hooks/use-resizable-panel";
 import { useSidecarPanels, useSidecarStore } from "@/stores/sidecar-store";
 import { resetArtifactViewerFor, useArtifactViewerStore } from "@/stores/artifact-viewer-store";
 import { useChatArtifacts } from "@/hooks/use-artifacts";
-import { useUnreadStore } from "@/stores/unread-store";
+import { useMarkChatRead } from "@/stores/unread-store";
 import { useTerminalStore } from "@/stores/terminal-store";
 import { useTerminalMessages } from "@/hooks/use-terminal-messages";
 import { useTerminalShortcut } from "@/hooks/use-terminal-shortcut";
@@ -117,10 +117,13 @@ export function InstanceView({
     agentItems: rawAgentItems,
     hasLoadedHistory,
     hasSyncedHistory,
+    historyInstanceId,
+    lastReplyAt,
     isProcessing,
     showThinkingIndicator,
     currentTasks,
-    currentFiles,
+    currentFiles: trackedFiles,
+    sidecarFiles: currentFiles,
     lastActivity,
     processingStartedAt,
     rawHistory,
@@ -202,8 +205,6 @@ export function InstanceView({
   // button shows even on fresh navigation or WS reconnect to an active instance.
   const isActive = isProcessing || resolvedInstance?.status === "processing";
 
-  const markRead = useUnreadStore((s) => s.markRead);
-
   // Track which instance we're viewing (independent of connection).
   // useLayoutEffect so the data swap happens before the browser paints
   // — without this, the new shell renders one frame with the previous
@@ -215,25 +216,13 @@ export function InstanceView({
     return () => setInstanceId(null);
   }, [id, setInstanceId]);
 
-  // Mark as read after a dwell threshold — quick click-throughs don't count.
-  // Re-marks when activity lands while the chat is on screen, so a turn that
-  // ends while you watch it doesn't come back as unread once you leave.
-  const viewedActivityAt = resolvedInstance?.lastActivityAt;
-  useEffect(() => {
-    if (!id) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const schedule = () => {
-      clearTimeout(timer);
-      if (document.visibilityState !== "visible") return;
-      timer = setTimeout(() => markRead(id), 1500);
-    };
-    schedule();
-    document.addEventListener("visibilitychange", schedule);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", schedule);
-    };
-  }, [id, viewedActivityAt, markRead]);
+  // A route change can briefly render with the previous chat's history.
+  useMarkChatRead(
+    id,
+    resolvedInstance?.lastMessage?.timestamp ?? 0,
+    hasSyncedHistory && historyInstanceId === id,
+    lastReplyAt,
+  );
 
   useEffect(() => {
     setSelectedReviewInstanceId(null);
@@ -478,7 +467,7 @@ export function InstanceView({
         sourceName: resolvedInstance.name,
         workingDirectory: resolvedInstance.workingDirectory,
         history: history as Parameters<typeof buildProviderSwitchHandoffPrompt>[0]["history"],
-        changedFiles: currentFiles,
+        changedFiles: trackedFiles,
       });
       send({
         type: "instance_message",

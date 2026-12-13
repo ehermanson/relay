@@ -2232,6 +2232,32 @@ describe("ClaudeSdkSession", () => {
       session.close();
     });
 
+    it("ignores late progress as a lifecycle signal after completion", async () => {
+      const harness = makeHarness();
+      const session = await createTestSession(harness);
+      const events = collectEvents(session, "agentUpdate");
+      const task = { type: "system", session_id: "sess-1", task_id: "task-1" };
+      harness.fakeQuery.emit({
+        ...task,
+        subtype: "task_started",
+        tool_use_id: CHILD_A,
+        subagent_type: "Explore",
+      });
+      harness.fakeQuery.emit({
+        ...task,
+        subtype: "task_notification",
+        status: "completed",
+        summary: "Done",
+      });
+      harness.fakeQuery.emit({ ...task, subtype: "task_progress", last_tool_name: "Grep" });
+      await tick();
+      assert.deepEqual(
+        events.map(([u]) => u.agent.status),
+        ["running", "completed", undefined],
+      );
+      session.close();
+    });
+
     it("does not turn background Bash tasks into agents", async () => {
       const harness = makeHarness();
       const session = await createTestSession(harness);

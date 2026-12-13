@@ -81,6 +81,35 @@ describe("debounced file diff stats", () => {
     return { manager, proc, id: info.id, repo };
   }
 
+  it("clears reverted stats while keeping binary and empty changes visible", async () => {
+    const { manager, id, repo } = await bootChat();
+    const paths = ["a.txt", "binary", "empty"].map((name) => join(repo, name));
+    manager.instances.get(id).files = new Map(
+      paths.map((path) => [path, { path, editCount: 1, type: "edited" }]),
+    );
+    const updates = [];
+    manager.on("instance:file_stats", (_, message) => updates.push(message.files));
+    writeFileSync(paths[0], "one\ntwo\n");
+    writeFileSync(paths[1], Buffer.from([0, 1]));
+    writeFileSync(paths[2], "");
+    await manager.refreshFileStats(id);
+    assert.equal(updates.at(-1)[0].additions, 1);
+    assert.equal(updates.at(-1)[1].additions, undefined);
+    assert.equal(updates.at(-1)[2].additions, 0);
+    writeFileSync(paths[0], "one\n");
+    await manager.refreshFileStats(id);
+    assert.deepEqual(
+      updates.at(-1).map((f) => f.unchanged),
+      [true, false, false],
+    );
+    assert.equal(updates.at(-1)[0].additions, undefined);
+    assert.equal(updates.at(-1)[0].deletions, undefined);
+    writeFileSync(paths[0], "three\n");
+    await manager.refreshFileStats(id);
+    assert.equal(updates.at(-1)[0].unchanged, false);
+    assert.equal(updates.at(-1)[0].deletions, 1);
+  });
+
   it("emits every file_list immediately and runs one enrichment per burst", async () => {
     const { manager, proc, id, repo } = await bootChat();
     let runs = 0;

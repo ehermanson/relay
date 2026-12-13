@@ -1,8 +1,10 @@
 import { memo, useMemo, useState } from "react";
 import { ChevronRight, ShieldAlert } from "lucide-react";
-import type { AgentInfo, AgentLifecycle, ProviderKind } from "@shared/types";
+import type { AgentInfo, ProviderKind } from "@shared/types";
 import type { ChatItem } from "@/lib/chat-types";
 import {
+  agentDisplayStatus,
+  type AgentDisplayStatus,
   buildAgentAnchorIndex,
   buildAgentTree,
   getAgentLastActivity,
@@ -38,22 +40,28 @@ interface SummaryChip {
 }
 
 /** Status roll-up shown above the list — the at-a-glance "who needs me" bar. */
-function buildSummary(agents: Record<string, AgentInfo>): SummaryChip[] {
+function buildSummary(agents: Record<string, AgentInfo>, pendingAgentId?: string): SummaryChip[] {
   const counts: Record<string, number> = {};
   for (const a of Object.values(agents)) {
-    let key: string = a.status ?? "unknown";
-    if (a.resultIsError && (a.status === "completed" || a.status === undefined)) key = "failed";
+    const key = agentDisplayStatus(a, pendingAgentId);
     counts[key] = (counts[key] ?? 0) + 1;
   }
   const order: {
-    key: AgentLifecycle | "unknown";
+    key: AgentDisplayStatus;
     label: string;
     color: string;
     dot: string;
     pulse?: boolean;
   }[] = [
     { key: "running", label: "running", color: "text-claude", dot: "bg-claude", pulse: true },
-    { key: "waiting", label: "needs input", color: "text-warning", dot: "bg-warning", pulse: true },
+    { key: "waiting", label: "waiting", color: "text-muted", dot: "bg-muted" },
+    {
+      key: "needs_input",
+      label: "needs input",
+      color: "text-warning",
+      dot: "bg-warning",
+      pulse: true,
+    },
     { key: "failed", label: "failed", color: "text-error", dot: "bg-error" },
     { key: "pending", label: "queued", color: "text-muted", dot: "bg-muted" },
     { key: "completed", label: "done", color: "text-accent/80", dot: "bg-accent" },
@@ -132,7 +140,7 @@ function AgentRow({
             </span>
           </span>
           <span className="flex shrink-0 items-center gap-1.5 pt-0.5">
-            <AgentStatusBadge status={agent.status} resultIsError={agent.resultIsError} />
+            <AgentStatusBadge status={agentDisplayStatus(agent, ctx?.pendingAgentId)} />
             <ChevronRight
               size={12}
               className={`text-muted/40 transition-transform duration-200 group-hover/row:text-muted/70 ${open ? "rotate-90" : ""}`}
@@ -168,7 +176,7 @@ export const AgentsPanel = memo(function AgentsPanel({
   onStopAgent,
 }: AgentsPanelProps) {
   const tree = useMemo(() => buildAgentTree(agents), [agents]);
-  const summary = useMemo(() => buildSummary(agents), [agents]);
+  const summary = useMemo(() => buildSummary(agents, pendingAgentId), [agents, pendingAgentId]);
   const anchors = useMemo(() => buildAgentAnchorIndex(items, agents), [items, agents]);
   const contextValue = useMemo(
     () => ({

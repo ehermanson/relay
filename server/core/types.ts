@@ -1150,6 +1150,8 @@ export interface OutputMessage {
   thinking?: string;
   instanceId?: string;
   eventSequence?: number;
+  /** Server timestamp of the chat preview updated by this text delta. */
+  replyTimestamp?: number;
   /** Unix ms timestamp from the SDK's model-completion event — more accurate than server receive time. */
   modelTimestamp?: number;
   /** True when this turn was cut short by a user interrupt before completion. */
@@ -1295,6 +1297,8 @@ export interface FileChange {
   editCount: number;
   /** "added" when first operation was Write, "edited" for Edit/NotebookEdit */
   type: "added" | "edited";
+  /** True only when a completed Git check found no net change against the chat baseline. */
+  unchanged?: boolean;
   /** Lines added (from git diff --numstat) */
   additions?: number;
   /** Lines deleted (from git diff --numstat) */

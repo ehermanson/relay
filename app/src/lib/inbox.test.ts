@@ -253,6 +253,7 @@ describe("getChatRowStatus", () => {
       preview: "Fixed. All green",
     });
     const mine = chat({ id: "a", lastMessage: { from: "user", text: "ok", timestamp: 1 } });
-    expect(getChatRowStatus(mine, true)).toEqual({ kind: "unread", label: "New reply" });
+    expect(getChatRowStatus(mine, true)).toBeNull();
+    expect(getChatRowStatus(chat({ id: "missing" }), true)).toBeNull();
   });
 });
