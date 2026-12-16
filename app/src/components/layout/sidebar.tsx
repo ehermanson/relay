@@ -78,7 +78,9 @@ export function Sidebar({
             <div className="flex flex-1 flex-col items-center justify-center p-10 text-center">
               <FolderPlus className="mx-auto mb-3 h-8 w-8 text-muted/40" />
               <p className="mb-1 text-sm text-muted">No projects registered</p>
-              <span className="text-xs text-muted opacity-60">Add a git repo to get started</span>
+              <span className="text-xs text-muted opacity-60">
+                Add a project folder to get started
+              </span>
             </div>
           ) : (
             <>

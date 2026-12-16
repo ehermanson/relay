@@ -145,8 +145,12 @@ function ProjectLayout() {
           </Tooltip>
           <div className="flex-1" />
           <div className="hidden items-center gap-1 sm:flex">
-            <GitStatusBar projectId={projectId} />
-            <span className="h-4 w-px bg-border/50" />
+            {artifacts.isGitRepo !== false && (
+              <>
+                <GitStatusBar projectId={projectId} />
+                <span className="h-4 w-px bg-border/50" />
+              </>
+            )}
             <OpenInMenu path={artifacts.directory} />
             {artifacts.githubUrl && (
               <Tooltip content="Open on GitHub">

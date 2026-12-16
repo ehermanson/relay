@@ -43,6 +43,7 @@ import { reportCreateInstanceError } from "@/stores/process-limit-store";
 import { toast } from "sonner";
 import { useNavigate } from "@tanstack/react-router";
 import { getProjectName } from "@/lib/project-route";
+import { getChatBranch } from "@/lib/utils";
 import {
   buildReviewSendBackMessage,
   getReviewSourceInstance,
@@ -572,7 +573,7 @@ export function InstanceViewContent() {
   const { data: instanceGitStatus } = useQuery({
     ...chatGitStatusQueryOptions(instanceId),
     staleTime: 15_000,
-    enabled: isFreshChat && needsGitStatus,
+    enabled: isFreshChat && needsGitStatus && !!getChatBranch(shared.instance),
   });
 
   // Filter suggestions by conditions the client can evaluate

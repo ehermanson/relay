@@ -13,6 +13,7 @@ import { InstanceViewHeader } from "@/components/chat/instance-view-header";
 import { DelegationFamilyTabs } from "@/components/chat/delegation-family-tabs";
 import { useInstanceViewContext } from "@/components/chat/instance-view-context";
 import { useFirstPaint } from "@/hooks/use-first-paint";
+import { getChatBranch } from "@/lib/utils";
 import { useProviderGlobalState } from "@/stores/provider-runtime-store";
 import { useRateLimitWarning } from "@/hooks/use-rate-limit-warning";
 
@@ -58,6 +59,7 @@ export function InstanceViewShell() {
       }}
       isSubmitting={actions.isCreatingReview}
       onCancel={hasExistingReview ? () => setShowingSetup(false) : undefined}
+      hasGit={Boolean(getChatBranch(shared.instance))}
     />
   ) : undefined;
 
@@ -193,6 +195,7 @@ export function InstanceViewShell() {
                   createdAt={shared.instance.createdAt}
                   lastActivityAt={shared.instance.lastActivityAt}
                   workingDirectory={shared.instance.workingDirectory}
+                  hasGit={Boolean(getChatBranch(shared.instance))}
                   tabs={shared.effectiveTab ? [shared.effectiveTab] : []}
                   activeTab={shared.activeTab}
                   onSelectTab={actions.selectTab}
@@ -227,6 +230,7 @@ export function InstanceViewShell() {
             createdAt={shared.instance.createdAt}
             lastActivityAt={shared.instance.lastActivityAt}
             workingDirectory={shared.instance.workingDirectory}
+            hasGit={Boolean(getChatBranch(shared.instance))}
             tabs={Array.from(shared.allContentPanels)}
             activeTab={shared.effectiveTab ?? shared.activeTab}
             onSelectTab={actions.selectTab}

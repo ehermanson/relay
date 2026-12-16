@@ -181,6 +181,11 @@ interface SidecarProps {
   createdAt?: number;
   lastActivityAt?: number;
   workingDirectory: string;
+  /**
+   * Whether the chat runs in a git checkout. False hides the diff actions
+   * (Full Diff, click-to-diff), which have nothing to show in a plain folder.
+   */
+  hasGit?: boolean;
   /** Tab keys to render in the strip. On desktop pass a single-element list; on mobile pass all content panels. */
   tabs: ReadonlyArray<SidecarTab>;
   /** The tab whose content is currently shown. */
@@ -227,6 +232,7 @@ export const Sidecar = memo(
     createdAt,
     lastActivityAt,
     workingDirectory,
+    hasGit = true,
     tabs,
     activeTab,
     onSelectTab,
@@ -297,8 +303,8 @@ export const Sidecar = memo(
           <FilesPanel
             files={files}
             cwd={workingDirectory}
-            onViewChanges={instanceId ? () => openDiffDrawer() : undefined}
-            onFileClick={instanceId ? (path) => openDiffDrawer(path) : undefined}
+            onViewChanges={instanceId && hasGit ? () => openDiffDrawer() : undefined}
+            onFileClick={instanceId && hasGit ? (path) => openDiffDrawer(path) : undefined}
           />
         );
       if (key === "context" && (hasStats || hasProviderContext))
@@ -371,6 +377,7 @@ export const Sidecar = memo(
       prev.activeTab === next.activeTab &&
       sameTabs(prev.tabs, next.tabs) &&
       prev.workingDirectory === next.workingDirectory &&
+      prev.hasGit === next.hasGit &&
       prev.isMobileOverlay === next.isMobileOverlay &&
       prev.instanceId === next.instanceId &&
       prev.createdAt === next.createdAt &&

@@ -236,6 +236,8 @@ export function registerProjectRoutes(app: Hono<AppEnv>, deps: HttpDeps): void {
         name: body.name,
         targetBranch: body.targetBranch,
         accountId: body.accountId,
+        // Explicit registration: a plain folder is fine.
+        allowNonGit: true,
       });
       instanceManager.rescanAll();
       return c.json(project, 201);

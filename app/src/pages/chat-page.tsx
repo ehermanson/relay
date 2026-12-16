@@ -432,7 +432,7 @@ export function Dashboard() {
                     Add a project to get started
                   </p>
                   <span className="text-[0.75rem] text-muted">
-                    Use the Add Project button above to register a git repo
+                    Use the Add Project button above to register a project folder
                   </span>
                 </>
               ) : (

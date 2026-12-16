@@ -131,7 +131,7 @@ import {
 } from "#core/provider-catalog.js";
 import { overlayManagedMcpConfiguration } from "#core/mcp.js";
 import { SpinOffManager } from "#core/spin-off-manager.js";
-import { ProjectManager } from "#core/project-manager.js";
+import { ProjectManager, safeRealpath } from "#core/project-manager.js";
 import type { Project } from "#core/types.js";
 import { discoverSkills } from "#core/skills.js";
 import { hasTasks, loadTasks } from "#core/task-manager.js";
@@ -2160,7 +2160,12 @@ export class InstanceManager extends EventEmitter {
         original_directory: instance.originalDirectory ?? instance.info.originalDirectory,
         working_directory: instance.info.workingDirectory,
       });
-      if (instanceProjectDir === project.directory) {
+      // A plain-folder project is stored by realpath; match other spellings
+      // of the same directory (never subfolders).
+      if (
+        instanceProjectDir === project.directory ||
+        (!project.repoRoot && safeRealpath(instanceProjectDir) === project.directory)
+      ) {
         instance.info.projectId = project.id;
         instance.info.projectSlug = project.slug;
       }

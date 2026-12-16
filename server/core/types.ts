@@ -1965,6 +1965,11 @@ export interface ProjectArtifacts {
   stats: ProjectStats;
   /** GitHub/GitLab repository URL for this project (from git remote) */
   githubUrl: string | null;
+  /**
+   * Whether the project directory is a git repository. False for a plain
+   * folder registered as a project; absent (older payloads) means git.
+   */
+  isGitRepo?: boolean;
   /** Current task records from the Project's main checkout, when tracking is initialized. */
   tasks: Task[] | null;
   /** Installed skills discovered from .claude/skills/, ~/.claude/skills/, etc. */

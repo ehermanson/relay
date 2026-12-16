@@ -51,6 +51,8 @@ interface ReviewSetupPanelProps {
   }) => void | Promise<void>;
   isSubmitting?: boolean;
   onCancel?: () => void;
+  /** False when the chat isn't in a git checkout: no branch diff to review. */
+  hasGit?: boolean;
 }
 
 export function ReviewSetupPanel({
@@ -61,10 +63,11 @@ export function ReviewSetupPanel({
   onStartReview,
   isSubmitting,
   onCancel,
+  hasGit = true,
 }: ReviewSetupPanelProps) {
   const { providers } = useAvailableProviders();
   const [scope, setScope] = useState<ReviewSessionInfo["scope"]>(
-    sourceFileCount > 0 ? "session-files" : "branch",
+    sourceFileCount > 0 || !hasGit ? "session-files" : "branch",
   );
   const [provider, setProvider] = useState<ProviderKind>(initialProvider);
   const [model, setModel] = useState<string | undefined>(initialModel);
@@ -86,8 +89,8 @@ export function ReviewSetupPanel({
   const sessionFilesUnavailable = sourceFileCount === 0;
 
   useEffect(() => {
-    setScope(sourceFileCount > 0 ? "session-files" : "branch");
-  }, [sourceFileCount]);
+    setScope(sourceFileCount > 0 || !hasGit ? "session-files" : "branch");
+  }, [sourceFileCount, hasGit]);
 
   const handleProviderChange = (nextProvider: ProviderKind) => {
     setProvider(nextProvider);
@@ -138,18 +141,20 @@ export function ReviewSetupPanel({
                   </span>
                 )}
               </button>
-              <button
-                type="button"
-                onClick={() => setScope("branch")}
-                className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
-                  scope === "branch"
-                    ? "border-accent bg-accent/5"
-                    : "border-border hover:border-border-hover hover:bg-surface-hover/40"
-                }`}
-              >
-                <GitBranch size={13} strokeWidth={1.75} className="shrink-0 text-muted" />
-                <span className="flex-1 font-medium text-text">Whole branch</span>
-              </button>
+              {hasGit && (
+                <button
+                  type="button"
+                  onClick={() => setScope("branch")}
+                  className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
+                    scope === "branch"
+                      ? "border-accent bg-accent/5"
+                      : "border-border hover:border-border-hover hover:bg-surface-hover/40"
+                  }`}
+                >
+                  <GitBranch size={13} strokeWidth={1.75} className="shrink-0 text-muted" />
+                  <span className="flex-1 font-medium text-text">Whole branch</span>
+                </button>
+              )}
             </div>
           </section>
 

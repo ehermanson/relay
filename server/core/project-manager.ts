@@ -3,11 +3,14 @@
  *
  * Projects are the organizing primitive: sessions are scoped to projects,
  * external discovery only watches registered project directories.
- * All projects must be git repositories.
+ * A project is usually a git repository, but an explicitly added project may
+ * be a plain folder (`repoRoot: null`). Automatic registration (starting a
+ * chat in an unknown directory, recovery from session history) stays
+ * git-only so arbitrary working directories never become projects.
  */
 
 import { randomUUID } from "crypto";
-import { existsSync, mkdirSync, realpathSync } from "fs";
+import { existsSync, mkdirSync, realpathSync, statSync } from "fs";
 import { basename, join } from "path";
 import { EventEmitter } from "events";
 
@@ -29,6 +32,24 @@ import {
   isGitWorktree,
   resolveAnyWorktreeOrigin,
 } from "#core/git.js";
+
+/** `realpathSync` that returns null instead of throwing (missing paths). */
+export function safeRealpath(path: string): string | null {
+  try {
+    return realpathSync(path);
+  } catch {
+    return null;
+  }
+}
+
+/** Whether two paths resolve to the same git working-tree root. */
+function sameRepoRoot(a: string, b: string): boolean {
+  if (!isGitRepo(a)) return false;
+  const rootA = getRepoRoot(a);
+  const rootB = getRepoRoot(b);
+  if (!rootA || !rootB) return false;
+  return safeRealpath(rootA) === safeRealpath(rootB);
+}
 
 export interface ProjectManagerEvents {
   "project:created": [project: Project];
@@ -344,7 +365,9 @@ export class ProjectManager extends EventEmitter {
   }
 
   /**
-   * Register a new project. Directory must be a git repository.
+   * Register a new project. The directory must be a git repository unless
+   * `allowNonGit` is set (explicit user registration), in which case a plain
+   * folder is registered as-is with `repoRoot: null`.
    * Returns the created project, or the existing one if already registered.
    *
    * `accountId` is the account registering it (the browser's active account;
@@ -354,25 +377,46 @@ export class ProjectManager extends EventEmitter {
    */
   addProject(
     directory: string,
-    opts?: { name?: string; targetBranch?: string; accountId?: string | null },
+    opts?: {
+      name?: string;
+      targetBranch?: string;
+      accountId?: string | null;
+      /** Accept a plain (non-git) folder. Only for explicit user registration. */
+      allowNonGit?: boolean;
+    },
   ): Project {
     if (!existsSync(directory)) {
       throw new Error(`Directory does not exist: ${directory}`);
     }
+    if (!statSync(directory).isDirectory()) {
+      throw new Error(`Not a directory: ${directory}`);
+    }
 
-    if (!isGitRepo(directory)) {
+    // Decide git-ness from the real directory: a symlink inside a repo may
+    // point at an unrelated plain folder (or a plain-looking path at a repo).
+    const realDirectory = realpathSync(directory);
+    const isGit = isGitRepo(realDirectory);
+    if (!isGit && !opts?.allowNonGit) {
       throw new Error(`Not a git repository: ${directory}`);
     }
 
-    const repoRoot = getRepoRoot(directory);
-    if (!repoRoot) {
-      throw new Error(`Could not resolve git repository root: ${directory}`);
+    let canonicalDirectory: string;
+    if (isGit) {
+      // Keep the path as given when it names the same repository, so repos
+      // registered through a symlinked path keep their existing spelling.
+      const gitPath = sameRepoRoot(directory, realDirectory) ? directory : realDirectory;
+      const repoRoot = getRepoRoot(gitPath);
+      if (!repoRoot) {
+        throw new Error(`Could not resolve git repository root: ${directory}`);
+      }
+      canonicalDirectory = isRelayWorktreePath(repoRoot)
+        ? (resolveWorktreeOrigin(repoRoot) ?? repoRoot)
+        : isGitWorktree(repoRoot)
+          ? (resolveAnyWorktreeOrigin(repoRoot) ?? repoRoot)
+          : repoRoot;
+    } else {
+      canonicalDirectory = realDirectory;
     }
-    const canonicalDirectory = isRelayWorktreePath(repoRoot)
-      ? (resolveWorktreeOrigin(repoRoot) ?? repoRoot)
-      : isGitWorktree(repoRoot)
-        ? (resolveAnyWorktreeOrigin(repoRoot) ?? repoRoot)
-        : repoRoot;
 
     // Explicit registration always clears a prior removal tombstone
     this.db.clearRemovedProjectDirectory(canonicalDirectory);
@@ -401,7 +445,9 @@ export class ProjectManager extends EventEmitter {
     // The remote URL needs git; it's filled in asynchronously right after
     // registration (scheduleGitInfoRefresh) so registration never blocks.
     const remoteUrl = null;
-    const targetBranch = opts?.targetBranch ?? readGitHeadInfo(canonicalDirectory)?.branch ?? null;
+    const targetBranch = isGit
+      ? (opts?.targetBranch ?? readGitHeadInfo(canonicalDirectory)?.branch ?? null)
+      : null;
 
     const now = Date.now();
     const slug = generateUniqueSlug(canonicalDirectory, this.collectExistingSlugs());
@@ -410,7 +456,7 @@ export class ProjectManager extends EventEmitter {
       name: opts?.name || basename(canonicalDirectory),
       slug,
       directory: canonicalDirectory,
-      repo_root: canonicalDirectory,
+      repo_root: isGit ? canonicalDirectory : null,
       remote_url: remoteUrl,
       target_branch: targetBranch,
       custom_instructions: null,
@@ -427,12 +473,18 @@ export class ProjectManager extends EventEmitter {
     // Backfill project_id on any existing sessions rooted in this repo,
     // including subdirectory and worktree sessions from before a removal
     this.db.assignSessionsToProject(row.id, canonicalDirectory);
+    if (directory !== canonicalDirectory) {
+      this.db.assignSessionsToProject(row.id, directory);
+    }
     for (const sessionDirectory of this.db.getDistinctSessionDirectories()) {
       if (sessionDirectory === canonicalDirectory) continue;
-      if (
-        this.canonicalizeSessionDirectory(sessionDirectory)?.canonicalDirectory ===
-        canonicalDirectory
-      ) {
+      const matches = isGit
+        ? this.canonicalizeSessionDirectory(sessionDirectory)?.canonicalDirectory ===
+          canonicalDirectory
+        : // A plain folder matches its own directory only (no subfolders),
+          // under any spelling (`/var/…` vs `/private/var/…`, symlinks).
+          safeRealpath(sessionDirectory) === canonicalDirectory;
+      if (matches) {
         this.db.assignSessionsToProject(row.id, sessionDirectory);
       }
     }
@@ -655,7 +707,13 @@ export class ProjectManager extends EventEmitter {
     let repoRoot = existing.repo_root;
     let remoteUrl = existing.remote_url;
 
-    if (isGitRepo(existing.directory)) {
+    if (!existsSync(existing.directory)) {
+      // Missing directory (unmounted volume): keep what we knew.
+    } else if (!isGitRepo(existing.directory)) {
+      // A plain folder, or a repo whose .git was removed.
+      repoRoot = null;
+      remoteUrl = null;
+    } else {
       repoRoot = getRepoRoot(existing.directory);
       try {
         remoteUrl = await getRemoteUrl(existing.directory);
