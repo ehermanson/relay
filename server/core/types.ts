@@ -117,7 +117,8 @@ export type ProviderRuntimeMode =
   | "full-access"
   | "plan"
   | "auto"
-  | "writes-only";
+  | "writes-only"
+  | "restricted";
 
 /**
  * Canonical cross-provider reasoning effort level.

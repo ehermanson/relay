@@ -6,6 +6,7 @@ import {
   LockOpenIcon,
   MapIcon,
   ShieldCheckIcon,
+  ShieldIcon,
   ZapIcon,
 } from "lucide-react";
 import { Fragment } from "react";
@@ -176,6 +177,7 @@ const RUNTIME_MODE_ORDER: ProviderRuntimeMode[] = [
   "full-access",
   "auto",
   "writes-only",
+  "restricted",
   "plan",
 ];
 
@@ -184,6 +186,7 @@ const RUNTIME_MODE_ICON: Record<ProviderRuntimeMode, typeof LockIcon> = {
   "full-access": LockOpenIcon,
   auto: ShieldCheckIcon,
   "writes-only": LockOpenIcon,
+  restricted: ShieldIcon,
   plan: MapIcon,
 };
 
