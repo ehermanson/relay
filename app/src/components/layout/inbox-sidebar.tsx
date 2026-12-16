@@ -403,22 +403,26 @@ export function InboxSidebar({
                 <span className="min-w-0 flex-1 truncate text-left">{filterLabel}</span>
                 <ChevronDown size={12} strokeWidth={2.5} className="shrink-0 opacity-60" />
               </Menu.Trigger>
-              <Menu.Content align="start">
+              {/* Projects scroll between the pinned "All projects" and "Add
+                  project" rows once the list outgrows the viewport. */}
+              <Menu.Content align="start" className="flex flex-col">
                 <Menu.Item onClick={() => setProjectFilter(null)}>
                   <Inbox size={13} strokeWidth={2} className="text-muted" />
                   All projects
                   {projectFilter === null && <Check size={12} className="ml-auto text-accent" />}
                 </Menu.Item>
                 <Menu.Separator />
-                {projectOptions.map((option) => (
-                  <Menu.Item key={option.dir} onClick={() => setProjectFilter(option.dir)}>
-                    <ProjectAvatar iconPath={option.iconPath} name={option.name} />
-                    <span className="min-w-0 truncate">{option.name}</span>
-                    {projectFilter === option.dir && (
-                      <Check size={12} className="ml-auto text-accent" />
-                    )}
-                  </Menu.Item>
-                ))}
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+                  {projectOptions.map((option) => (
+                    <Menu.Item key={option.dir} onClick={() => setProjectFilter(option.dir)}>
+                      <ProjectAvatar iconPath={option.iconPath} name={option.name} />
+                      <span className="min-w-0 truncate">{option.name}</span>
+                      {projectFilter === option.dir && (
+                        <Check size={12} className="ml-auto text-accent" />
+                      )}
+                    </Menu.Item>
+                  ))}
+                </div>
                 <Menu.Separator />
                 {/* Add project lives here rather than as a second icon button on
                     this row — it and the header's New chat are both plus glyphs,

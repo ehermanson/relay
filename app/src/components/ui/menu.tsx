@@ -35,7 +35,10 @@ interface MenuContentProps {
   sideOffset?: number;
 }
 
-const popupClass = "glass z-50 min-w-[148px] overflow-hidden rounded-lg p-1 animate-fade-in";
+// Capped to the space Base UI's positioner reports, so a long menu scrolls
+// instead of running off-screen.
+const popupClass =
+  "glass z-50 min-w-[148px] max-h-[var(--available-height)] overflow-y-auto overscroll-contain rounded-lg p-1 animate-fade-in";
 
 function MenuContent({
   children,
@@ -46,7 +49,13 @@ function MenuContent({
 }: MenuContentProps) {
   return (
     <BaseMenu.Portal>
-      <BaseMenu.Positioner side={side} align={align} sideOffset={sideOffset} className="z-[9999]">
+      <BaseMenu.Positioner
+        side={side}
+        align={align}
+        sideOffset={sideOffset}
+        collisionPadding={8}
+        className="z-[9999]"
+      >
         <BaseMenu.Popup className={`${popupClass} ${className}`}>{children}</BaseMenu.Popup>
       </BaseMenu.Positioner>
     </BaseMenu.Portal>
