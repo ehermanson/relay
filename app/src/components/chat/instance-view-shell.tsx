@@ -228,7 +228,7 @@ export function InstanceViewShell() {
             lastActivityAt={shared.instance.lastActivityAt}
             workingDirectory={shared.instance.workingDirectory}
             tabs={Array.from(shared.allContentPanels)}
-            activeTab={shared.activeTab}
+            activeTab={shared.effectiveTab ?? shared.activeTab}
             onSelectTab={actions.selectTab}
             onClose={() => actions.setSidecarMobileOpen(false)}
             isMobileOverlay

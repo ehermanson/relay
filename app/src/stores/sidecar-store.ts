@@ -47,6 +47,11 @@ const FALLBACK_ORDER: readonly SidecarTab[] = [
   "aside",
 ];
 
+// Tabs shown only when chosen, never as a fallback. Every chat has stats after
+// its first reply, so falling back to Context opened the sidecar on every new
+// chat whose remembered tab (e.g. Tasks) was still empty.
+const FALLBACK_EXCLUDED: ReadonlySet<SidecarTab> = new Set(["context"]);
+
 // ── Persistence ─────────────────────────────────────────────────────────────
 // Older builds also stored `spaceTab`/`spaceOpen`; they are ignored on load and
 // dropped on the next write.
@@ -173,7 +178,7 @@ interface UseSidecarPanelsOptions {
   hasAgentsContent?: boolean;
   /**
    * When true, suppress the fallback to other content-bearing tabs. Used during
-   * initial hydration so the sidecar doesn't flash to e.g. "context" before the
+   * initial hydration so the sidecar doesn't flash to e.g. "files" before the
    * user's remembered tab finishes lazy-loading its content.
    */
   contentLoading?: boolean;
@@ -196,7 +201,8 @@ export interface UseSidecarPanelsResult {
   isOpen: boolean;
   /**
    * The tab to actually render: activeTab if it has content; otherwise the
-   * first content-bearing panel; null if nothing has content.
+   * first content-bearing panel that may be a fallback (never Context); null
+   * if there is none.
    */
   effectiveTab: SidecarTab | null;
   /** Toggle/switch the active tab (header-tab semantics). */
@@ -292,7 +298,7 @@ export function useSidecarPanels({
     // state until content arrives, rather than flashing to a different tab.
     if (contentLoading) return activeTab;
     for (const tab of FALLBACK_ORDER) {
-      if (hasContent(tab)) return tab;
+      if (!FALLBACK_EXCLUDED.has(tab) && hasContent(tab)) return tab;
     }
     return null;
   }, [activeTab, hasContent, contentLoading]);

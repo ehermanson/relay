@@ -214,4 +214,50 @@ describe("useSidecarPanels hook", () => {
     expect(result.current.isOpen).toBe(false);
     expect(result.current.showDesktopSidecar).toBe(false);
   });
+
+  it("never falls back to the context tab", () => {
+    act(() => useSidecarStore.setState({ chatTab: "tasks", chatOpen: true }));
+    const { result } = renderHook(() =>
+      useSidecarPanels({
+        isMobile: false,
+        hasTasksContent: false,
+        hasFilesContent: false,
+        hasPlanContent: false,
+        hasStats: true,
+      }),
+    );
+    expect(result.current.effectiveTab).toBeNull();
+    expect(result.current.showDesktopSidecar).toBe(false);
+    expect(result.current.allContentPanels.has("context")).toBe(true);
+  });
+
+  it("shows the context tab when it is selected", () => {
+    act(() => useSidecarStore.setState({ chatTab: "context", chatOpen: true }));
+    const { result } = renderHook(() =>
+      useSidecarPanels({
+        isMobile: false,
+        hasTasksContent: false,
+        hasFilesContent: false,
+        hasPlanContent: false,
+        hasStats: true,
+      }),
+    );
+    expect(result.current.effectiveTab).toBe("context");
+    expect(result.current.showDesktopSidecar).toBe(true);
+  });
+
+  it("skips context for a lower-priority fallback tab", () => {
+    act(() => useSidecarStore.setState({ chatTab: "tasks", chatOpen: true }));
+    const { result } = renderHook(() =>
+      useSidecarPanels({
+        isMobile: false,
+        hasTasksContent: false,
+        hasFilesContent: false,
+        hasPlanContent: false,
+        hasStats: true,
+        hasReviewContent: true,
+      }),
+    );
+    expect(result.current.effectiveTab).toBe("review");
+  });
 });
