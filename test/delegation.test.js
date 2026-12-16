@@ -1266,6 +1266,14 @@ describe("delegated tasks", () => {
     assert.equal(refused.error.code, "invalid_request");
   });
 
+  it("refuses plan mode for a delegated child", async () => {
+    const { manager, parent } = setup();
+    const call = mcpCaller(manager, parent.id);
+    const refused = await call("delegate_task", { task: "review", runtimeMode: "plan" });
+    assert.equal(refused.error.code, "invalid_request");
+    assert.match(refused.error.message, /plan mode/);
+  });
+
   it("chat_wait after a wake was queued in the busy caller still delivers once", async () => {
     const { manager, sessions, parent } = setup();
     const call = mcpCaller(manager, parent.id);

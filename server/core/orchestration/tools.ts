@@ -367,6 +367,11 @@ const RUNTIME_MODES: ProviderRuntimeMode[] = [
   "auto",
   "full-access",
 ];
+/**
+ * A delegated child in plan mode stops at a plan only a person can approve, and
+ * nobody is watching it, so it stalls. Ask for read-only work in the brief.
+ */
+const DELEGATE_RUNTIME_MODES = RUNTIME_MODES.filter((mode) => mode !== "plan");
 const DELEGATE_WAIT_DEFAULT_MS = 300_000;
 /** Below Codex's Relay tool timeout (see `buildCodexAppServerArgs`). */
 const DELEGATE_WAIT_MAX_MS = 840_000;
@@ -394,7 +399,12 @@ const delegateTask: Tool = {
         },
         additionalProperties: false,
       },
-      runtimeMode: { type: "string", enum: RUNTIME_MODES },
+      runtimeMode: {
+        type: "string",
+        enum: DELEGATE_RUNTIME_MODES,
+        description:
+          "Narrow the child's runtime mode. No 'plan': a child can't get its plan approved. For read-only work, say so in the task.",
+      },
       mode: { type: "string", enum: ["async", "wait"] },
       timeoutMs: { type: "integer", minimum: 1000, maximum: DELEGATE_WAIT_MAX_MS },
       clientRequestId: {
@@ -436,6 +446,12 @@ const delegateTask: Tool = {
       throw new McpToolError("provider_unavailable", `Unknown provider ${provider}.`);
     }
     const runtimeMode = optionalString(args, "runtimeMode");
+    if (runtimeMode === "plan") {
+      throw new McpToolError(
+        "invalid_request",
+        "Delegated tasks can't run in plan mode: nobody approves a child's plan, so it stalls. Ask for read-only work in the task instead.",
+      );
+    }
     if (runtimeMode !== undefined && !RUNTIME_MODES.includes(runtimeMode as ProviderRuntimeMode)) {
       throw new McpToolError("invalid_request", `Unknown runtimeMode ${runtimeMode}.`);
     }
