@@ -46,6 +46,7 @@ import { getProjectName } from "@/lib/project-route";
 import {
   buildReviewSendBackMessage,
   getReviewSourceInstance,
+  isReviewChild,
   isReviewInstance,
 } from "@/lib/review-session";
 import { ArrowRightFromLine, FileX, X } from "lucide-react";
@@ -401,6 +402,7 @@ export function InstanceViewContent() {
     loadInlineReplyFragments(shared.id),
   );
   const isReview = isReviewInstance(shared.instance);
+  const isDelegatedReview = isReviewChild(shared.instance);
   const reviewSource = isReview ? getReviewSourceInstance(shared.instance, allInstances) : null;
   const isReviewMode = isReview || !!shared.embeddedSourceChat;
 
@@ -606,9 +608,13 @@ export function InstanceViewContent() {
       sourceChat: relaySource,
       sourceChatActionLabel: embeddedSourceChat?.sendBackLabel,
       sourceChatActionToast: embeddedSourceChat?.sendBackToast,
+      // A delegated review's findings reach its source only through "Send
+      // to chat" (the held result, sent as the review's note). This
+      // per-message action would post them as the user's own message, so it
+      // stays for legacy review chats only.
       onSendToSourceChat: embeddedSourceChat?.onSendBack
         ? embeddedSourceChat.onSendBack
-        : relaySource
+        : relaySource && !isDelegatedReview
           ? (messageText: string) => {
               const attributed = buildReviewSendBackMessage({
                 reviewName: shared.instance.name,
@@ -644,6 +650,7 @@ export function InstanceViewContent() {
     send,
     shared.instance.name,
     shared.embeddedSourceChat,
+    isDelegatedReview,
   ]);
 
   const loadingContent = (

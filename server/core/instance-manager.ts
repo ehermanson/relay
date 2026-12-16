@@ -3187,6 +3187,9 @@ export class InstanceManager extends EventEmitter {
         },
       });
     } catch (err) {
+      // The user's own start keeps the typed cap error, so the UI can offer
+      // to free a slot; an agent gets the tool error.
+      if (heldForUser && err instanceof MaxProcessesError) throw err;
       throw this.toDelegationError(err);
     }
 
@@ -3675,6 +3678,9 @@ export class InstanceManager extends EventEmitter {
     let running = 0;
     let owed = 0;
     for (const task of this.db.listDelegatedTasksForParent(chatId)) {
+      // A user-started (held) task is the user's, not this chat's work: its
+      // end never wakes the chat, so waiting on it would never finish.
+      if (task.heldForUser) continue;
       if (task.status === "running") running++;
       else if (task.deliveredAt === undefined) owed++;
     }
@@ -3690,7 +3696,7 @@ export class InstanceManager extends EventEmitter {
    * A new turn in a child whose task already ended reopens it: the same row
    * goes back to running (result kept until the next end replaces it), and
    * that turn's end publishes a fresh result and wake. Cancelled tasks never
-   * reopen. Idempotent.
+   * reopen, except held ones (see `SessionDB.reopenDelegatedTask`). Idempotent.
    */
   private reopenDelegatedTask(child: Instance): void {
     const taskId = child.info.delegation?.taskId;
@@ -6111,10 +6117,13 @@ export class InstanceManager extends EventEmitter {
       ? queue.findIndex((m) => m.id === instance.sendNowQueuedId)
       : -1;
     instance.sendNowQueuedId = undefined;
-    // A task wake is an agent note: never coalesce it with human messages.
-    // Take the messages before it, or the wake alone when it leads.
+    // A task wake or any other Relay note (a released review, a chat_send)
+    // is an agent note: never coalesce it with human messages. Take the
+    // messages before the first one, or the note alone when it leads.
     const wakeId = this.queuedTaskWakes.get(instance.info.id)?.queuedId;
-    const wakeIndex = wakeId ? queue.findIndex((m) => m.id === wakeId) : -1;
+    const wakeIndex = queue.findIndex(
+      (m) => m.id === wakeId || parseRelayAgentMessage(m.text ?? "") !== null,
+    );
     const splitAtWake = pickedIndex === -1 && wakeIndex !== -1 && queue.length > 1;
     const taken = splitAtWake
       ? queue.splice(0, wakeIndex === 0 ? 1 : wakeIndex)

@@ -1407,7 +1407,9 @@ export class SessionDB {
   /**
    * Move a completed/failed task back to running (its child took a new turn).
    * The previous result stays until the next end replaces it. Cancelled tasks
-   * never reopen. Returns false if nothing changed.
+   * never reopen, except held (user-started) ones: the user can stop a review
+   * and continue it, and its result must follow. Returns false if nothing
+   * changed.
    */
   reopenDelegatedTask(id: string): boolean {
     return (
@@ -1415,7 +1417,8 @@ export class SessionDB {
         .prepare(
           `UPDATE delegated_tasks SET status = 'running', result_is_error = 0, status_detail = NULL,
              ended_at = NULL, delivered_at = NULL
-           WHERE id = ? AND status IN ('completed', 'failed')`,
+           WHERE id = ? AND (status IN ('completed', 'failed')
+             OR (status = 'cancelled' AND held_for_user = 1))`,
         )
         .run(id).changes > 0
     );

@@ -176,32 +176,52 @@ export function registerInstanceRoutes(app: Hono<AppEnv>, deps: HttpDeps): void 
   // held for the user and reaches the chat only through the release route.
   app.post("/api/instances/:id/delegated-tasks", async (c) => {
     try {
-      const body = await readJsonBody<{
-        task?: unknown;
-        title?: unknown;
-        role?: unknown;
-        provider?: ProviderKind;
-        model?: unknown;
-        modelOptions?: ProviderModelOptions;
-        runtimeMode?: ProviderRuntimeMode;
-      }>(c);
+      const body = await readJsonBody<Record<string, unknown>>(c);
       if (typeof body.task !== "string" || !body.task.trim()) {
         return c.json({ error: "task is required" }, 400);
       }
+      const optionalString = (key: string): string | undefined | null => {
+        const value = body[key];
+        if (value === undefined || value === null) return undefined;
+        return typeof value === "string" ? value : null;
+      };
+      const fields = ["title", "role", "provider", "model", "runtimeMode", "clientRequestId"];
+      const invalid = fields.find((key) => optionalString(key) === null);
+      if (invalid) return c.json({ error: `${invalid} must be a string` }, 400);
+      const modelOptions = body.modelOptions;
+      if (
+        modelOptions !== undefined &&
+        modelOptions !== null &&
+        (typeof modelOptions !== "object" || Array.isArray(modelOptions))
+      ) {
+        return c.json({ error: "modelOptions must be an object" }, 400);
+      }
+      // Provider, model and mode are checked by `delegateTask` (availability
+      // in the chat's account, the source chat's mode ceiling).
       const task = await instanceManager.delegateTask(
         c.req.param("id"),
         {
           task: body.task,
-          title: typeof body.title === "string" ? body.title : undefined,
-          role: typeof body.role === "string" ? body.role : undefined,
-          provider: body.provider,
-          model: typeof body.model === "string" ? body.model : undefined,
-          runtimeMode: body.runtimeMode,
+          title: optionalString("title") ?? undefined,
+          role: optionalString("role") ?? undefined,
+          provider: (optionalString("provider") ?? undefined) as ProviderKind | undefined,
+          model: optionalString("model") ?? undefined,
+          runtimeMode: (optionalString("runtimeMode") ?? undefined) as
+            | ProviderRuntimeMode
+            | undefined,
+          clientRequestId: optionalString("clientRequestId") ?? undefined,
         },
-        { heldForUser: true, modelOptions: body.modelOptions },
+        {
+          heldForUser: true,
+          modelOptions: (modelOptions ?? undefined) as ProviderModelOptions | undefined,
+        },
       );
       return c.json({ task });
     } catch (err) {
+      if (err instanceof MaxProcessesError) {
+        // Same shape as chat creation, so the UI opens the capacity dialog.
+        return c.json({ error: err.message, code: "max_processes", limit: err.limit }, 503);
+      }
       return delegatedTaskErrorResponse(c, err);
     }
   });

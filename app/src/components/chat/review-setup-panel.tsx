@@ -3,7 +3,6 @@ import { Check, FilePenLine, GitBranch } from "lucide-react";
 import type {
   ProviderKind,
   ProviderModelOptions,
-  ProviderRuntimeMode,
   ReasoningEffort,
   ReviewSessionInfo,
 } from "@shared/types";
@@ -42,14 +41,12 @@ interface ReviewSetupPanelProps {
   initialProvider: ProviderKind;
   initialModel?: string;
   initialModelOptions?: ProviderModelOptions;
-  initialRuntimeMode?: ProviderRuntimeMode;
   sourceFileCount: number;
   onStartReview: (selection: {
     scope: ReviewSessionInfo["scope"];
     provider: ProviderKind;
     model?: string;
     modelOptions?: ProviderModelOptions;
-    runtimeMode?: ProviderRuntimeMode;
     instructions?: string;
   }) => void | Promise<void>;
   isSubmitting?: boolean;
@@ -60,7 +57,6 @@ export function ReviewSetupPanel({
   initialProvider,
   initialModel,
   initialModelOptions,
-  initialRuntimeMode,
   sourceFileCount,
   onStartReview,
   isSubmitting,
@@ -75,7 +71,6 @@ export function ReviewSetupPanel({
   const [modelOptions, setModelOptions] = useState<ProviderModelOptions | undefined>(
     initialModelOptions,
   );
-  const [runtimeMode] = useState<ProviderRuntimeMode | undefined>(initialRuntimeMode);
   const [instructions, setInstructions] = useState("");
   const {
     availableProviderModels: visibleModels,
@@ -268,7 +263,6 @@ export function ReviewSetupPanel({
                 provider,
                 model,
                 modelOptions,
-                runtimeMode,
                 instructions: instructions.trim() || undefined,
               })
             }

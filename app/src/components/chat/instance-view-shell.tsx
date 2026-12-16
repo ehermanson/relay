@@ -51,7 +51,6 @@ export function InstanceViewShell() {
       initialProvider={shared.instance.provider}
       initialModel={shared.instance.preferredModel}
       initialModelOptions={shared.instance.modelOptions}
-      initialRuntimeMode={shared.instance.runtimeMode}
       sourceFileCount={shared.currentFiles!.length}
       onStartReview={async (selection) => {
         await actions.handleCreateReview(selection);

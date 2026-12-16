@@ -474,6 +474,8 @@ export async function startUserDelegatedTask(
     model?: string;
     modelOptions?: ProviderModelOptions;
     runtimeMode?: ProviderRuntimeMode;
+    /** Makes a retried request return the task the first one started. */
+    clientRequestId?: string;
   },
 ): Promise<DelegatedTaskInfo> {
   const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/delegated-tasks`, {
@@ -482,7 +484,17 @@ export async function startUserDelegatedTask(
     body: JSON.stringify(request),
   });
   if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    const body = (await res.json().catch(() => null)) as {
+      error?: string;
+      code?: string;
+      limit?: number;
+    } | null;
+    if (body?.code === "max_processes") {
+      throw new MaxProcessesError(
+        body.error || "Maximum processes reached",
+        typeof body.limit === "number" ? body.limit : 0,
+      );
+    }
     throw new Error(body?.error ?? "Failed to start the task");
   }
   const data = (await res.json()) as { task: DelegatedTaskInfo };

@@ -46,6 +46,7 @@ import {
   buildReviewSendBackMessage,
   getAttachedReviewInstances,
   isReviewChild,
+  isReviewInstance,
   REVIEW_ROLE,
 } from "@/lib/review-session";
 import { buildProviderSwitchHandoffPrompt } from "@shared/session-handoff";
@@ -56,7 +57,6 @@ import type {
   FileChange,
   InstanceInfo,
   ProviderModelOptions,
-  ProviderRuntimeMode,
   ReviewSessionInfo,
   ServerMessage,
   ProviderKind,
@@ -205,6 +205,7 @@ export function InstanceView({
   // Track file state at last send, keyed by review instance ID.
   // "Re-review" shows only when source files have changed since the last send.
   const [sentReviewSnapshots, setSentReviewSnapshots] = useState<Map<string, string>>(new Map());
+  const releasingTaskIdsRef = useRef(new Set<string>());
 
   // Combine local message-driven state with server-side status so the cancel
   // button shows even on fresh navigation or WS reconnect to an active instance.
@@ -497,7 +498,6 @@ export function InstanceView({
     provider: ProviderKind;
     model?: string;
     modelOptions?: ProviderModelOptions;
-    runtimeMode?: ProviderRuntimeMode;
     instructions?: string;
   }): Promise<void> => {
     if (!id || !instance) return;
@@ -521,7 +521,8 @@ export function InstanceView({
       });
       // A delegated child of this chat, started by the user: it runs whether
       // this chat is mid-turn or stopped, and its findings are held until
-      // "Send to chat". The runtime mode is capped at this chat's.
+      // "Send to chat". No runtime mode is sent: the server inherits this
+      // chat's and steps it down to one the reviewer's provider offers.
       const task = await startUserDelegatedTask(instance.id, {
         task: draft,
         title: `Review: ${instance.name}`,
@@ -529,7 +530,7 @@ export function InstanceView({
         provider: selection.provider,
         model: selection.model,
         modelOptions: selection.modelOptions,
-        runtimeMode: selection.runtimeMode,
+        clientRequestId: crypto.randomUUID(),
       });
       setSelectedReviewInstanceId(task.childInstanceId);
       if (!isSidecarOpen || activeTab !== "review") {
@@ -670,7 +671,7 @@ export function InstanceView({
     !!providerCapabilities.supportsAside &&
     !!resolvedInstance?.sessionId &&
     !resolvedInstance.aside &&
-    !resolvedInstance.review;
+    !isReviewInstance(resolvedInstance);
   const hasAsideContent = !compact && attachedAsides.length > 0;
   canStartAsideRef.current = canStartAside;
   const hasAgentsContent = Object.keys(agents).length > 0;
@@ -865,15 +866,20 @@ export function InstanceView({
         ? reviewInstance.delegation?.taskId
         : undefined;
     if (taskId) {
-      // The server sends the held result itself.
-      void releaseDelegatedTask(taskId).then(
-        () => {
-          markSent();
-          toast.success("Review findings sent to chat");
-        },
-        (err: unknown) =>
-          toast.error(err instanceof Error ? err.message : "Failed to send review findings"),
-      );
+      // The server sends the held result itself. One send at a time: a
+      // double click would post the findings twice.
+      if (releasingTaskIdsRef.current.has(taskId)) return;
+      releasingTaskIdsRef.current.add(taskId);
+      void releaseDelegatedTask(taskId)
+        .then(
+          () => {
+            markSent();
+            toast.success("Review findings sent to chat");
+          },
+          (err: unknown) =>
+            toast.error(err instanceof Error ? err.message : "Failed to send review findings"),
+        )
+        .finally(() => releasingTaskIdsRef.current.delete(taskId));
       return;
     }
     if (

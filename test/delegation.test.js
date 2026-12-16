@@ -294,6 +294,64 @@ describe("delegated tasks", () => {
     await assert.rejects(manager.releaseDelegatedTask(plain.id), { code: "invalid_request" });
   });
 
+  it("a held review on a delegated child never keeps the child's own task open", async () => {
+    const { manager, sessions, parent } = setup();
+    const task = await manager.delegateTask(parent.id, { task: "Build it" });
+    const childId = task.childInstanceId;
+    const review = await manager.delegateTask(
+      childId,
+      { task: "Review", role: "review" },
+      { heldForUser: true },
+    );
+    await endTurn(manager, sessions.get(childId), childId, "Built.");
+    assert.equal(manager.getDelegatedTask(task.id).status, "completed");
+    assert.equal(manager.getDelegatedTask(review.id).status, "running");
+  });
+
+  it("a released note queued behind a busy parent is never coalesced with typed messages", async () => {
+    const { manager, sessions, parent, events } = setup();
+    const parentProc = sessions.get(parent.id);
+    const held = await manager.delegateTask(
+      parent.id,
+      { task: "Review", title: "Review: x" },
+      {
+        heldForUser: true,
+      },
+    );
+    await endTurn(manager, sessions.get(held.childInstanceId), held.childInstanceId, "Two bugs.");
+    await manager.sendMessage(parent.id, "keep going");
+    assert.equal(parentProc.isProcessing, true);
+    await manager.sendMessage(parent.id, "also fix the typo");
+    await manager.releaseDelegatedTask(held.id);
+    assert.equal(manager.getInstance(parent.id).queuedMessageCount, 2);
+
+    await endTurn(manager, parentProc, parent.id, "ok");
+    await waitFor(() => parentProc.sent.length === 2, "the typed message");
+    assert.equal(parentProc.sent[1], "also fix the typo");
+    await endTurn(manager, parentProc, parent.id, "fixed");
+    await waitFor(() => parentProc.sent.length === 3, "the review note");
+    assert.match(parentProc.sent[2], /^\[Relay task update\] Review: x/);
+    const note = events.users.filter(([id, m]) => id === parent.id && !m.queued).at(-1)[1];
+    assert.deepEqual(note.author, { kind: "agent", name: "Review: x" });
+  });
+
+  it("a cancelled held review reopens on a follow-up and can be sent", async () => {
+    const { manager, sessions, parent } = setup();
+    const held = await manager.delegateTask(parent.id, { task: "Review" }, { heldForUser: true });
+    const childId = held.childInstanceId;
+    manager.cancelDelegatedTask(held.id, "cancelled", { notifyParent: true });
+    assert.equal(manager.getDelegatedTask(held.id).status, "cancelled");
+
+    await manager.sendMessage(childId, "carry on");
+    assert.equal(manager.getDelegatedTask(held.id).status, "running");
+    await endTurn(manager, sessions.get(childId), childId, "Fresh findings.");
+    const ended = manager.getDelegatedTask(held.id);
+    assert.equal(ended.status, "completed");
+    assert.equal(ended.result, "Fresh findings.");
+    await manager.releaseDelegatedTask(held.id);
+    assert.match(sessions.get(parent.id).sent.at(-1), /Fresh findings\./);
+  });
+
   it("mirrors the task's state onto the child's info and summary, live", async () => {
     const { manager, sessions, parent } = setup();
     const statuses = [];
