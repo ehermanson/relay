@@ -65,11 +65,8 @@ export function buildPersistedRuntimePayload(
     delete next.aside;
   }
 
-  if (info.reviewInstanceId) {
-    next.reviewInstanceId = info.reviewInstanceId;
-  } else {
-    delete next.reviewInstanceId;
-  }
+  // Older builds stored the source chat's active review here.
+  delete next.reviewInstanceId;
 
   return Object.keys(next).length > 0 ? next : undefined;
 }

@@ -85,7 +85,6 @@ export function buildManagedRestoreState(options: {
   transcriptPath?: string;
   modelOptions?: ProviderModelOptions;
   review: InstanceInfo["review"];
-  reviewInstanceId?: string;
 }): {
   info: InstanceInfo;
   providerBinding: ProviderRuntimeBinding;
@@ -105,7 +104,6 @@ export function buildManagedRestoreState(options: {
     transcriptPath,
     modelOptions,
     review,
-    reviewInstanceId,
   } = options;
   const sessionContext = getSessionContextFromRuntimePayload(runtimePayload);
   const info: InstanceInfo = {
@@ -136,7 +134,6 @@ export function buildManagedRestoreState(options: {
     projectId: entry.project_id ?? undefined,
     sessionContext,
     review,
-    reviewInstanceId,
     aside: getAsideSessionFromRuntimePayload(runtimePayload),
   };
   return {

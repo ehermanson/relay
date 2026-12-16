@@ -1,6 +1,5 @@
 import {
   getDelegationFromRuntimePayload,
-  getReviewInstanceIdFromRuntimePayload,
   getAsideSessionFromRuntimePayload,
   getReviewSessionFromRuntimePayload,
 } from "#core/session-context.js";
@@ -186,7 +185,6 @@ export function summaryFromManagedRow(
     projectSlug: slugFor(entry.project_id, projectSlugs),
     review: getReviewSessionFromRuntimePayload(runtimePayload),
     aside: getAsideSessionFromRuntimePayload(runtimePayload),
-    reviewInstanceId: getReviewInstanceIdFromRuntimePayload(runtimePayload),
     delegation: getDelegationFromRuntimePayload(runtimePayload),
   };
 }

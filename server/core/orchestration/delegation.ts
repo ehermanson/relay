@@ -167,6 +167,14 @@ export function buildTaskWakeMessage(tasks: readonly DelegatedTaskInfo[]): strin
 }
 
 /**
+ * A held result the user chose to send ("Send to chat" on a Code Review): the
+ * whole result, as an agent note from the task.
+ */
+export function buildHeldResultMessage(task: DelegatedTaskInfo): string {
+  return `${TASK_WAKE_PREFIX}${task.title}\n\nThe user sent you the result of "${task.title}" (${relayChatLink(task.childInstanceId)}), which they started from this chat.\n\nResult:\n${task.result?.trim() ?? ""}`;
+}
+
+/**
  * `chat_send`'s envelope: names the sending chat by link. The receiver just
  * replies in its own chat; the sender reads that reply through `chat_wait`
  * (a `chat_send` back would usually find the sender busy waiting).

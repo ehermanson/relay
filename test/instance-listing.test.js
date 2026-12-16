@@ -81,7 +81,6 @@ describe("instance-listing helpers", () => {
           sourceName: "Source",
           scope: "branch",
         },
-        reviewInstanceId: "review-1",
       }),
       transcript_path: null,
       last_message_text: null,
@@ -96,7 +95,6 @@ describe("instance-listing helpers", () => {
     });
 
     assert.equal(summary.review?.sourceName, "Source");
-    assert.equal(summary.reviewInstanceId, "review-1");
   });
 
   it("drops lastMessage from chat summaries and sorts by activity", () => {

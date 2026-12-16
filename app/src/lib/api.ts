@@ -10,6 +10,8 @@ import type {
   ProviderDescriptor,
   ProviderUpdateResponse,
   ProviderKind,
+  ProviderModelOptions,
+  ProviderRuntimeMode,
   ProviderModelsResponse,
   ProjectArtifacts,
   SpinOffInfo,
@@ -453,6 +455,48 @@ export async function cancelDelegatedTask(taskId: string): Promise<DelegatedTask
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { error?: string } | null;
     throw new Error(body?.error ?? "Failed to cancel the delegated task");
+  }
+  const data = (await res.json()) as { task: DelegatedTaskInfo };
+  return data.task;
+}
+
+/**
+ * Start a delegated task from a chat on the user's behalf (Code Review). Its
+ * result is held until `releaseDelegatedTask`.
+ */
+export async function startUserDelegatedTask(
+  instanceId: string,
+  request: {
+    task: string;
+    title?: string;
+    role?: string;
+    provider?: ProviderKind;
+    model?: string;
+    modelOptions?: ProviderModelOptions;
+    runtimeMode?: ProviderRuntimeMode;
+  },
+): Promise<DelegatedTaskInfo> {
+  const res = await fetch(`/api/instances/${encodeURIComponent(instanceId)}/delegated-tasks`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error ?? "Failed to start the task");
+  }
+  const data = (await res.json()) as { task: DelegatedTaskInfo };
+  return data.task;
+}
+
+/** "Send to chat": hand a held task result to the chat that started it. */
+export async function releaseDelegatedTask(taskId: string): Promise<DelegatedTaskInfo> {
+  const res = await fetch(`/api/delegated-tasks/${encodeURIComponent(taskId)}/release`, {
+    method: "POST",
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error ?? "Failed to send the result");
   }
   const data = (await res.json()) as { task: DelegatedTaskInfo };
   return data.task;

@@ -28,7 +28,7 @@ describe("instance-persistence helpers", () => {
       lastMessage: { text: "hello", from: "user", timestamp: 1500 },
       gitInfo: { branch: "feature", isWorktree: false },
       projectId: "project-1",
-      reviewInstanceId: "review-1",
+      review: { sourceInstanceId: "source-1", sourceName: "Source", scope: "branch" },
     };
 
     const sessionRow = toSessionRow({
@@ -52,7 +52,7 @@ describe("instance-persistence helpers", () => {
 
     assert.equal(sessionRow.session_id, "session-1");
     assert.equal(managedRow.provider_session_id, "session-1");
-    assert.match(managedRow.runtime_payload_json ?? "", /reviewInstanceId/);
+    assert.match(managedRow.runtime_payload_json ?? "", /"review"/);
   });
 
   it("detects persisted token usage and compares managed duplicate identity", () => {

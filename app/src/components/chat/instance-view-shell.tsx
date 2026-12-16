@@ -43,7 +43,8 @@ export function InstanceViewShell() {
   const [showingSetup, setShowingSetup] = useState(false);
   const hasFiles = shared.currentFiles && shared.currentFiles.length > 0;
 
-  const hasExistingReview = !!shared.instance.reviewInstanceId;
+  const activeReviewId = shared.activeReviewInstanceId ?? undefined;
+  const hasExistingReview = !!activeReviewId;
 
   const setupPanel = hasFiles ? (
     <ReviewSetupPanel
@@ -66,8 +67,8 @@ export function InstanceViewShell() {
       setupPanel
     ) : hasExistingReview ? (
       <ReviewSidecarPanel
-        key={shared.instance.reviewInstanceId}
-        reviewInstanceId={shared.instance.reviewInstanceId}
+        key={activeReviewId}
+        reviewInstanceId={activeReviewId}
         reviews={shared.attachedReviews}
         sourceChat={{ id: shared.instance.id, name: shared.instance.name }}
         onSelectReview={actions.handleSelectReview}

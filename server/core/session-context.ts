@@ -184,13 +184,6 @@ export const ASIDE_INSTRUCTIONS = [
   "Answer the question directly and concisely. Do not continue or resume the main task, and do not modify files — this thread is read-only. You may use read-only tools (reading files, searching, inspecting git) when they help answer.",
 ].join("\n");
 
-export function getReviewInstanceIdFromRuntimePayload(
-  runtimePayload: Record<string, unknown> | undefined,
-): string | undefined {
-  const value = runtimePayload?.reviewInstanceId;
-  return typeof value === "string" && value ? value : undefined;
-}
-
 export function hasSessionBootstrapBlock(
   context: ProviderSessionContext | undefined,
   kind: string,

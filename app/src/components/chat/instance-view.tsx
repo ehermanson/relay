@@ -26,7 +26,13 @@ import { useTerminalStore } from "@/stores/terminal-store";
 import { useTerminalMessages } from "@/hooks/use-terminal-messages";
 import { useTerminalShortcut } from "@/hooks/use-terminal-shortcut";
 import { useVerticalResize } from "@/hooks/use-vertical-resize";
-import { createAside, createInstance, fetchInstanceHistory } from "@/lib/api";
+import {
+  createAside,
+  createInstance,
+  fetchInstanceHistory,
+  releaseDelegatedTask,
+  startUserDelegatedTask,
+} from "@/lib/api";
 import {
   buildAsideDraftQuote,
   getAttachedAsides,
@@ -39,6 +45,8 @@ import {
   buildReviewDraft,
   buildReviewSendBackMessage,
   getAttachedReviewInstances,
+  isReviewChild,
+  REVIEW_ROLE,
 } from "@/lib/review-session";
 import { buildProviderSwitchHandoffPrompt } from "@shared/session-handoff";
 import type { ChatItem, QueuedRestore, UserChatItem } from "@/lib/chat-types";
@@ -184,12 +192,9 @@ export function InstanceView({
     ) {
       return selectedReviewInstanceId;
     }
-    return instance?.reviewInstanceId ?? attachedReviews[0]?.id ?? null;
+    return attachedReviews[0]?.id ?? null;
   })();
-  const resolvedInstance =
-    instance && activeReviewInstanceId && instance.reviewInstanceId !== activeReviewInstanceId
-      ? { ...instance, reviewInstanceId: activeReviewInstanceId }
-      : instance;
+  const resolvedInstance = instance;
   const sessionId = resolvedInstance?.sessionId;
   const planChild = useMemo(
     () => (sessionId ? instances.find((i) => i.parentSessionId === sessionId) : undefined),
@@ -508,24 +513,25 @@ export function InstanceView({
             ? (currentFiles?.map((file) => file.path) ?? [])
             : undefined,
       };
-      const created = await createInstance({
-        provider: selection.provider,
-        name: `Review: ${instance.name}`,
-        workingDirectory: instance.workingDirectory,
-        accountId: instance.accountId,
-        runtimeMode: selection.runtimeMode,
-        model: selection.model,
-        modelOptions: selection.modelOptions,
-        parentSessionId: instance.sessionId,
-        review,
-      });
       const draft = buildReviewDraft({
         sourceName: instance.name,
         review,
         touchedFiles: currentFiles,
         instructions: selection.instructions,
       });
-      send({ type: "instance_message", instanceId: created.id, text: draft });
+      // A delegated child of this chat, started by the user: it runs whether
+      // this chat is mid-turn or stopped, and its findings are held until
+      // "Send to chat". The runtime mode is capped at this chat's.
+      const task = await startUserDelegatedTask(instance.id, {
+        task: draft,
+        title: `Review: ${instance.name}`,
+        role: REVIEW_ROLE,
+        provider: selection.provider,
+        model: selection.model,
+        modelOptions: selection.modelOptions,
+        runtimeMode: selection.runtimeMode,
+      });
+      setSelectedReviewInstanceId(task.childInstanceId);
       if (!isSidecarOpen || activeTab !== "review") {
         selectTab("review");
       }
@@ -639,7 +645,7 @@ export function InstanceView({
   // Review only when this chat changed something (tool-tracked or detected by
   // the per-turn worktree diff) or already has a review. Pre-existing dirt in
   // a shared checkout must not open it.
-  const hasReviewContent = !!resolvedInstance?.reviewInstanceId || hasFilesContent;
+  const hasReviewContent = attachedReviews.length > 0 || hasFilesContent;
   // Capability gate, applied once at the source: when the provider doesn't
   // advertise `supportsAgentActivity`, the agent state handed to the chat
   // keeps only Relay-delegated children (they don't depend on the provider),
@@ -845,13 +851,31 @@ export function InstanceView({
       : null;
   const isLoadingSession = connectionId > 0 && !hasLoadedHistory;
   const handleSelectReview = (reviewInstanceId: string) => {
-    if (!resolvedInstance || resolvedInstance.reviewInstanceId === reviewInstanceId) return;
     setSelectedReviewInstanceId(reviewInstanceId);
-    send({ type: "set_review_instance", instanceId: resolvedInstance.id, reviewInstanceId });
   };
   const handleSendReviewToChat = (reviewInstanceId: string) => {
     if (!resolvedInstance) return;
     const reviewInstance = instances.find((i) => i.id === reviewInstanceId);
+    const markSent = () =>
+      setSentReviewSnapshots((prev) =>
+        new Map(prev).set(reviewInstanceId, filesFingerprint(currentFiles)),
+      );
+    const taskId =
+      reviewInstance && isReviewChild(reviewInstance)
+        ? reviewInstance.delegation?.taskId
+        : undefined;
+    if (taskId) {
+      // The server sends the held result itself.
+      void releaseDelegatedTask(taskId).then(
+        () => {
+          markSent();
+          toast.success("Review findings sent to chat");
+        },
+        (err: unknown) =>
+          toast.error(err instanceof Error ? err.message : "Failed to send review findings"),
+      );
+      return;
+    }
     if (
       !reviewInstance?.lastMessage?.text?.trim() ||
       reviewInstance.lastMessage.from !== "assistant"
@@ -902,6 +926,7 @@ export function InstanceView({
       instance: resolvedInstance,
       embeddedSourceChat,
       attachedReviews,
+      activeReviewInstanceId,
       attachedAsides,
       selectedAsideId,
       canStartAside,

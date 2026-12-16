@@ -827,10 +827,11 @@ export interface InstanceInfo {
   queuedMessageCount?: number;
   /** Internal bootstrap/runtime context Relay supplied to the provider. */
   sessionContext?: ProviderSessionContext;
-  /** Review-session metadata when this chat was created to audit another chat's work. */
+  /**
+   * A legacy review chat (created before reviews were delegated tasks, which
+   * carry `delegation.role: "review"` instead). Read for old rows only.
+   */
   review?: ReviewSessionInfo;
-  /** Attached review instance for this chat, rendered in the sidecar rather than main nav. */
-  reviewInstanceId?: string;
   /** Aside metadata when this chat is a read-only side-question fork of another chat. */
   aside?: AsideSessionInfo;
   /**
@@ -875,6 +876,14 @@ export interface DelegatedTaskInfo {
   statusDetail?: string;
   createdAt: number;
   endedAt?: number;
+  /**
+   * Started by the user (e.g. a Code Review), not by the parent's agent: the
+   * result is held for the user, never sent to the parent on its own, and the
+   * parent's stop, interrupt and done leave the task running.
+   */
+  heldForUser?: boolean;
+  /** When the user last sent a held result to the parent ("Send to chat"). */
+  releasedAt?: number;
 }
 
 export interface HistoryEntry {
@@ -1049,12 +1058,6 @@ export interface SetProviderPayload {
   provider: ProviderKind;
 }
 
-export interface SetReviewInstancePayload {
-  type: "set_review_instance";
-  instanceId: string;
-  reviewInstanceId: string;
-}
-
 // ── Terminal client messages ──────────────────────────────────────────
 
 export interface TerminalCreatePayload {
@@ -1124,7 +1127,6 @@ export type ClientMessage =
   | SetRuntimeModePayload
   | SetModelOptionsPayload
   | SetProviderPayload
-  | SetReviewInstancePayload
   | TerminalCreatePayload
   | TerminalInputPayload
   | TerminalResizePayload

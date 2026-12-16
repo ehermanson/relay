@@ -26,10 +26,30 @@ export function isAttachedChatInstance(instance: InstanceInfo): boolean {
   return isAsideInstance(instance) || isAttachedReviewInstance(instance);
 }
 
+/** The delegated-task role a Code Review child carries (`delegation.role`). */
+export const REVIEW_ROLE = "review";
+
+/**
+ * A Code Review started as a delegated task: a child chat of its source with
+ * the review role. Its result is held until the user sends it.
+ */
+export function isReviewChild(instance: InstanceInfo): boolean {
+  return instance.delegation?.role === REVIEW_ROLE;
+}
+
+/** A review of either kind: a delegated review child or a legacy review chat. */
+export function isReviewInstance(instance: InstanceInfo): boolean {
+  return isReviewChild(instance) || isAttachedReviewInstance(instance);
+}
+
 export function getReviewSourceInstance(
   instance: InstanceInfo,
   instances: InstanceInfo[],
 ): InstanceInfo | null {
+  if (isReviewChild(instance)) {
+    const parentId = instance.delegation!.parentInstanceId;
+    return instances.find((candidate) => candidate.id === parentId) ?? null;
+  }
   const sourceInstanceId = instance.review?.sourceInstanceId;
   if (sourceInstanceId) {
     const byId = instances.find((candidate) => candidate.id === sourceInstanceId);
@@ -46,25 +66,21 @@ export function getReviewSourceInstance(
   );
 }
 
-export function getAttachedReviewInstance(
-  instance: InstanceInfo,
-  instances: InstanceInfo[],
-): InstanceInfo | null {
-  const attached = getAttachedReviewInstances(instance, instances);
-  if (attached.length === 0) return null;
-  if (instance.reviewInstanceId) {
-    const active = attached.find((candidate) => candidate.id === instance.reviewInstanceId);
-    if (active) return active;
-  }
-  return attached[0] ?? null;
-}
-
+/**
+ * The chat's reviews, newest first: its delegated review children, plus
+ * legacy review chats (created before reviews were delegated tasks), which
+ * link to their source by instance id or provider session.
+ */
 export function getAttachedReviewInstances(
   instance: InstanceInfo,
   instances: InstanceInfo[],
 ): InstanceInfo[] {
   return instances
     .filter((candidate) => {
+      if (candidate.id === instance.id) return false;
+      if (isReviewChild(candidate)) {
+        return candidate.delegation!.parentInstanceId === instance.id;
+      }
       if (!isAttachedReviewInstance(candidate)) return false;
       if (candidate.review?.sourceInstanceId === instance.id) return true;
       if (

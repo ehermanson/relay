@@ -962,11 +962,6 @@ export function createWebSocketServer(
             break;
           }
 
-          case "set_review_instance": {
-            await instanceManager.setReviewInstance(message.instanceId, message.reviewInstanceId);
-            break;
-          }
-
           case "merge_instance": {
             try {
               const { targetBranch } = await instanceManager.mergeInstance(message.instanceId);

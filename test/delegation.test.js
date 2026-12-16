@@ -249,6 +249,51 @@ describe("delegated tasks", () => {
     await waitFor(() => manager.getDelegatedTask(task.id).deliveredAt, "delivery");
   });
 
+  it("holds a user-started task's result until the user sends it", async () => {
+    const { manager, sessions, parent, events } = setup();
+    const parentProc = sessions.get(parent.id);
+    const task = await manager.delegateTask(
+      parent.id,
+      { task: "Review the diff", title: "Review: x", role: "review", provider: "codex" },
+      { heldForUser: true, modelOptions: { reasoningEffort: "high" } },
+    );
+    assert.equal(task.heldForUser, true);
+    assert.equal(task.originToolUseId, undefined, "not tied to a tool call");
+    const child = manager.getInstance(task.childInstanceId);
+    assert.equal(child.delegation.role, "review");
+    assert.deepEqual(child.modelOptions, { reasoningEffort: "high" });
+
+    // The parent's stop and done leave a user-started task running.
+    manager.stopInstance(parent.id);
+    await manager.setInstanceDone(parent.id, true);
+    assert.equal(manager.getDelegatedTask(task.id).status, "running");
+
+    await endTurn(manager, sessions.get(child.id), child.id, "Found two bugs.");
+    const ended = manager.getDelegatedTask(task.id);
+    assert.equal(ended.status, "completed");
+    assert.ok(ended.deliveredAt, "counts as delivered: nothing is owed");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(parentProc.sent.length, 0, "no wake");
+
+    await manager.setInstanceDone(parent.id, false);
+    const released = await manager.releaseDelegatedTask(task.id);
+    assert.ok(released.releasedAt);
+    const sent = sessions.get(parent.id).sent;
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], /^\[Relay task update\] Review: x/);
+    assert.match(sent[0], /Found two bugs\./);
+    const note = events.users.filter(([id]) => id === parent.id).at(-1)[1];
+    assert.deepEqual(note.author, { kind: "agent", name: "Review: x" });
+  });
+
+  it("refuses to release a running or agent-started task", async () => {
+    const { manager, parent } = setup();
+    const held = await manager.delegateTask(parent.id, { task: "x" }, { heldForUser: true });
+    await assert.rejects(manager.releaseDelegatedTask(held.id), { code: "task_running" });
+    const plain = await manager.delegateTask(parent.id, { task: "y" });
+    await assert.rejects(manager.releaseDelegatedTask(plain.id), { code: "invalid_request" });
+  });
+
   it("mirrors the task's state onto the child's info and summary, live", async () => {
     const { manager, sessions, parent } = setup();
     const statuses = [];

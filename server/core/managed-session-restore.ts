@@ -1,7 +1,4 @@
-import {
-  getReviewInstanceIdFromRuntimePayload,
-  getReviewSessionFromRuntimePayload,
-} from "#core/session-context.js";
+import { getReviewSessionFromRuntimePayload } from "#core/session-context.js";
 import type { ManagedInstanceRow } from "#core/db.js";
 import type { ProviderModelOptions } from "#core/types.js";
 
@@ -18,7 +15,6 @@ export function parseManagedRestoreState(entry: ManagedInstanceRow): {
   resumeCursor: unknown;
   runtimePayload: Record<string, unknown> | undefined;
   review: ReturnType<typeof getReviewSessionFromRuntimePayload>;
-  reviewInstanceId: string | undefined;
   modelOptions: ProviderModelOptions | undefined;
 } {
   const runtimePayload = parseJsonValue<Record<string, unknown>>(entry.runtime_payload_json);
@@ -26,7 +22,6 @@ export function parseManagedRestoreState(entry: ManagedInstanceRow): {
     resumeCursor: parseJsonValue<unknown>(entry.resume_cursor_json),
     runtimePayload,
     review: getReviewSessionFromRuntimePayload(runtimePayload),
-    reviewInstanceId: getReviewInstanceIdFromRuntimePayload(runtimePayload),
     modelOptions: parseJsonValue<ProviderModelOptions>(entry.model_options_json),
   };
 }

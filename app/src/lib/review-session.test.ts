@@ -4,6 +4,7 @@ import {
   buildReviewSendBackMessage,
   getAttachedReviewInstances,
   getReviewSourceInstance,
+  isReviewChild,
 } from "./review-session";
 import type { FileChange, InstanceInfo } from "@shared/types";
 
@@ -50,6 +51,36 @@ describe("getReviewSourceInstance", () => {
     });
 
     expect(getReviewSourceInstance(review, [review, source])).toBe(source);
+  });
+});
+
+describe("delegated reviews", () => {
+  const source = makeInstance({ id: "source-1", sessionId: "session-1" });
+  const child = makeInstance({
+    id: "review-new",
+    createdAt: 30,
+    delegation: { parentInstanceId: "source-1", taskId: "t1", role: "review" },
+  });
+  const otherDelegate = makeInstance({
+    id: "helper",
+    createdAt: 40,
+    delegation: { parentInstanceId: "source-1", taskId: "t2" },
+  });
+  const legacy = makeInstance({
+    id: "review-old",
+    createdAt: 10,
+    review: { sourceInstanceId: "source-1", sourceName: "Source Chat", scope: "branch" },
+  });
+
+  it("lists review children with legacy reviews, newest first, and no other delegates", () => {
+    const reviews = getAttachedReviewInstances(source, [source, legacy, otherDelegate, child]);
+    expect(reviews.map((r) => r.id)).toEqual(["review-new", "review-old"]);
+  });
+
+  it("finds a review child's source through its delegation parent", () => {
+    expect(isReviewChild(child)).toBe(true);
+    expect(isReviewChild(otherDelegate)).toBe(false);
+    expect(getReviewSourceInstance(child, [source, child])).toBe(source);
   });
 });
 

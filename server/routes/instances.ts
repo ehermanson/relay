@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import type { Hono } from "hono";
 import { HTML_RENDER_CONTENT_SECURITY_POLICY } from "#core/html-render.js";
 import { isUiViewId, UiViewAnswerError } from "#core/ui-render.js";
+import { McpToolError } from "#core/orchestration/mcp-protocol.js";
 import {
   commitAll,
   getWorktreeStatus,
@@ -169,6 +170,50 @@ export function registerInstanceRoutes(app: Hono<AppEnv>, deps: HttpDeps): void 
       notifyParent: true,
     });
     return c.json({ task: cancelled });
+  });
+
+  // A delegated task the user starts from a chat (Code Review). Its result is
+  // held for the user and reaches the chat only through the release route.
+  app.post("/api/instances/:id/delegated-tasks", async (c) => {
+    try {
+      const body = await readJsonBody<{
+        task?: unknown;
+        title?: unknown;
+        role?: unknown;
+        provider?: ProviderKind;
+        model?: unknown;
+        modelOptions?: ProviderModelOptions;
+        runtimeMode?: ProviderRuntimeMode;
+      }>(c);
+      if (typeof body.task !== "string" || !body.task.trim()) {
+        return c.json({ error: "task is required" }, 400);
+      }
+      const task = await instanceManager.delegateTask(
+        c.req.param("id"),
+        {
+          task: body.task,
+          title: typeof body.title === "string" ? body.title : undefined,
+          role: typeof body.role === "string" ? body.role : undefined,
+          provider: body.provider,
+          model: typeof body.model === "string" ? body.model : undefined,
+          runtimeMode: body.runtimeMode,
+        },
+        { heldForUser: true, modelOptions: body.modelOptions },
+      );
+      return c.json({ task });
+    } catch (err) {
+      return delegatedTaskErrorResponse(c, err);
+    }
+  });
+
+  // "Send to chat": hand a held result to the chat that started the task.
+  app.post("/api/delegated-tasks/:taskId/release", async (c) => {
+    try {
+      const task = await instanceManager.releaseDelegatedTask(c.req.param("taskId"));
+      return c.json({ task });
+    } catch (err) {
+      return delegatedTaskErrorResponse(c, err);
+    }
   });
 
   // Bulk done, used by the inbox's "sweep stale chats" action. The client sends
@@ -372,4 +417,30 @@ export function registerInstanceRoutes(app: Hono<AppEnv>, deps: HttpDeps): void 
     const result = await gitPull(gitDir(instance), { rebase: body.rebase === true });
     return c.json(result, gitResultStatus(result));
   });
+}
+
+const DELEGATED_TASK_ERROR_STATUS: Record<string, 400 | 404 | 409 | 503> = {
+  task_not_found: 404,
+  chat_not_found: 404,
+  parent_not_active: 409,
+  task_running: 409,
+  mode_escalation_denied: 409,
+  provider_unavailable: 409,
+  provider_unavailable_in_account: 409,
+  model_unavailable: 409,
+  capacity: 503,
+  relay_restarting: 503,
+};
+
+function delegatedTaskErrorResponse(
+  c: { json: (body: unknown, status: 400 | 404 | 409 | 500 | 503) => Response },
+  err: unknown,
+): Response {
+  if (err instanceof McpToolError) {
+    return c.json(
+      { error: err.message, code: err.code },
+      DELEGATED_TASK_ERROR_STATUS[err.code] ?? 400,
+    );
+  }
+  return c.json({ error: err instanceof Error ? err.message : "Request failed" }, 500);
 }

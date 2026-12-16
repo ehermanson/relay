@@ -45,6 +45,8 @@ export type InstanceViewContextValue = {
     instance: InstanceInfo;
     embeddedSourceChat?: EmbeddedSourceChat;
     attachedReviews: InstanceInfo[];
+    /** The review shown in the Review sidecar: the one picked, else the newest. */
+    activeReviewInstanceId: string | null;
     /** This chat's aside ("btw") threads, newest first. */
     attachedAsides: InstanceInfo[];
     /** Aside shown in the Aside tab; null = none yet. */

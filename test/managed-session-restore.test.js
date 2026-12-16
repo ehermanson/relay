@@ -34,7 +34,6 @@ describe("managed-session-restore helpers", () => {
           sourceName: "Source",
           scope: "branch",
         },
-        reviewInstanceId: "review-1",
       }),
       transcript_path: null,
       last_message_text: null,
@@ -50,7 +49,6 @@ describe("managed-session-restore helpers", () => {
 
     assert.deepEqual(parsed.resumeCursor, { sessionId: "session-1" });
     assert.equal(parsed.review?.sourceName, "Source");
-    assert.equal(parsed.reviewInstanceId, "review-1");
     assert.equal(parsed.modelOptions, undefined);
   });
 });

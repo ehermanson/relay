@@ -1549,7 +1549,7 @@ export function ChatSandbox() {
             agentsCount={agentsCount}
             hasAgentsContent={agentsCount > 0}
             hasPlanContent={!!instance.planContent}
-            hasReviewContent={!!instance.reviewInstanceId}
+            hasReviewContent={false}
             hasStats={!!instance.stats}
             sidecarContentCount={0}
             onSelectTab={() => {}}

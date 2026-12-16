@@ -253,6 +253,8 @@ interface DelegatedTaskRow {
   created_at: number;
   ended_at: number | null;
   delivered_at: number | null;
+  held_for_user?: number | null;
+  released_at?: number | null;
 }
 
 function toDelegatedTask(row: DelegatedTaskRow): DelegatedTaskRecord {
@@ -273,6 +275,8 @@ function toDelegatedTask(row: DelegatedTaskRow): DelegatedTaskRecord {
     ...(row.origin_tool_use_id ? { originToolUseId: row.origin_tool_use_id } : {}),
     ...(row.delivered_at != null ? { deliveredAt: row.delivered_at } : {}),
     ...(row.first_ended_at != null ? { firstEndedAt: row.first_ended_at } : {}),
+    ...(row.held_for_user ? { heldForUser: true } : {}),
+    ...(row.released_at != null ? { releasedAt: row.released_at } : {}),
   };
 }
 
@@ -952,6 +956,15 @@ export class SessionDB {
     if (!taskColumns.some((column) => column.name === "first_ended_at")) {
       this.db.exec("ALTER TABLE delegated_tasks ADD COLUMN first_ended_at INTEGER");
     }
+    // User-started tasks whose result is held for the user (Code Review).
+    if (!taskColumns.some((column) => column.name === "held_for_user")) {
+      this.db.exec(
+        "ALTER TABLE delegated_tasks ADD COLUMN held_for_user INTEGER NOT NULL DEFAULT 0",
+      );
+    }
+    if (!taskColumns.some((column) => column.name === "released_at")) {
+      this.db.exec("ALTER TABLE delegated_tasks ADD COLUMN released_at INTEGER");
+    }
 
     // Workstreams: long-lived chat groupings (added without a schema-version
     // bump). Membership is its own table so a chat could belong to several
@@ -1275,8 +1288,8 @@ export class SessionDB {
       .prepare(
         `INSERT INTO delegated_tasks (id, parent_instance_id, child_instance_id, client_request_id,
            title, task, role, status, result, result_is_error, status_detail, origin_tool_use_id,
-           created_at, ended_at, delivered_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           created_at, ended_at, delivered_at, held_for_user)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         task.id,
@@ -1294,7 +1307,16 @@ export class SessionDB {
         task.createdAt,
         task.endedAt ?? null,
         task.deliveredAt ?? null,
+        task.heldForUser ? 1 : 0,
       );
+  }
+
+  /** Record that the user sent a held result to the parent. */
+  markDelegatedTaskReleased(id: string, releasedAt: number): boolean {
+    const result = this.db
+      .prepare("UPDATE delegated_tasks SET released_at = ? WHERE id = ?")
+      .run(releasedAt, id);
+    return Number(result.changes) > 0;
   }
 
   getDelegatedTask(id: string): DelegatedTaskRecord | null {

@@ -44,14 +44,12 @@ describe("managed-session-identity helpers", () => {
         createdAt: 1000,
         lastActivityAt: 1000,
         sessionContext: { bootstrap: { blocks: [] } },
-        reviewInstanceId: "review-1",
       },
     );
 
     assert.deepEqual(payload, {
       transient: true,
       sessionContext: { bootstrap: { blocks: [] } },
-      reviewInstanceId: "review-1",
     });
   });
 

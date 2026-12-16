@@ -180,13 +180,7 @@ import {
   buildExternalRestoreState,
   buildManagedRestoreState,
 } from "#core/instance-restore-state.js";
-import {
-  attachReviewLinks,
-  getAttachedReviewIds,
-  indexReviews,
-  pickPreferredAttachedReview,
-  reviewBelongsToSource,
-} from "#core/review-sessions.js";
+import { getAttachedReviewIds } from "#core/review-sessions.js";
 import {
   collectManagedSessionKeys,
   isManagedShadowInstance,
@@ -349,6 +343,7 @@ import {
   buildChatMessage,
   buildDelegatedChildNote,
   buildSpinOffMessage,
+  buildHeldResultMessage,
   buildTaskWakeMessage,
   type CreateChatRequest,
   DELEGATED_CHILD_BLOCK_KIND,
@@ -2205,11 +2200,10 @@ export class InstanceManager extends EventEmitter {
     }
   }
 
-  private getAttachedReviewIds(source: InstanceInfo, excludingId?: string): string[] {
+  private getAttachedReviewIds(source: InstanceInfo): string[] {
     return getAttachedReviewIds(
       source,
       Array.from(this.instances.values()).map((candidate) => candidate.info),
-      excludingId,
     );
   }
 
@@ -3127,9 +3121,23 @@ export class InstanceManager extends EventEmitter {
    * mode or narrower; and receives only the task text. Idempotent per
    * `clientRequestId`.
    */
-  async delegateTask(parentId: string, request: DelegateTaskRequest): Promise<DelegatedTaskRecord> {
+  async delegateTask(
+    parentId: string,
+    request: DelegateTaskRequest,
+    options: {
+      /**
+       * Started by the user, not the parent's agent (a Code Review): the
+       * result is held for the user, the card isn't tied to a tool call, the
+       * panel's model options apply, and an external (terminal) chat may be
+       * the parent since nothing is ever sent into it unasked.
+       */
+      heldForUser?: boolean;
+      modelOptions?: ProviderModelOptions;
+    } = {},
+  ): Promise<DelegatedTaskRecord> {
+    const heldForUser = options.heldForUser === true;
     const parent = this.instances.get(parentId);
-    if (!parent || parent.info.external) {
+    if (!parent || (parent.info.external && !heldForUser)) {
       throw new McpToolError("parent_not_active", "This chat can't delegate right now.");
     }
     if (request.clientRequestId) {
@@ -3142,17 +3150,17 @@ export class InstanceManager extends EventEmitter {
       throw new McpToolError("parent_not_active", errorMessage(err));
     }
 
-    const { provider, model, modelOptions, runtimeMode } = await this.resolveAgentStartedChatTarget(
-      parent,
-      request,
-    );
+    const target = await this.resolveAgentStartedChatTarget(parent, request);
+    const { provider, model, runtimeMode } = target;
+    const modelOptions = options.modelOptions ?? target.modelOptions;
     const accountId = parent.info.accountId;
 
     // The delegate_task call is already in the parent's stream; let the
-    // parent's queued events land so the card can anchor to it.
-    const originToolUseId = await this.enqueueInstanceMutation(parentId, (live) =>
-      this.findDelegationToolUse(live),
-    );
+    // parent's queued events land so the card can anchor to it. A
+    // user-started task has no call: its card is inserted where it starts.
+    const originToolUseId = heldForUser
+      ? undefined
+      : await this.enqueueInstanceMutation(parentId, (live) => this.findDelegationToolUse(live));
 
     // Re-check after the awaits: a concurrent retry may have won. From here
     // to the insert is synchronous, so the check holds.
@@ -3193,6 +3201,7 @@ export class InstanceManager extends EventEmitter {
       createdAt: Date.now(),
       ...(request.clientRequestId ? { clientRequestId: request.clientRequestId } : {}),
       ...(originToolUseId ? { originToolUseId } : {}),
+      ...(heldForUser ? { heldForUser: true } : {}),
     };
     this.db.insertDelegatedTask(record);
     this.emitDelegatedTaskUpdate(record);
@@ -3450,6 +3459,34 @@ export class InstanceManager extends EventEmitter {
     return this.db.getDelegatedTask(taskId) ?? task;
   }
 
+  /**
+   * "Send to chat": hand a held result to the parent as an agent note. Sent
+   * like a typed message (queued behind a running turn, boots a stopped
+   * chat). The task keeps its result, so it can be sent again after a
+   * follow-up turn.
+   */
+  async releaseDelegatedTask(taskId: string): Promise<DelegatedTaskRecord> {
+    const task = this.db.getDelegatedTask(taskId);
+    if (!task) throw new McpToolError("task_not_found", `No task ${taskId}.`);
+    if (!task.heldForUser) {
+      throw new McpToolError("invalid_request", "Only a held result can be sent to the chat.");
+    }
+    if (task.status === "running") {
+      throw new McpToolError("task_running", "The task is still running.");
+    }
+    if (!task.result?.trim()) {
+      throw new McpToolError("invalid_request", "The task has no result to send.");
+    }
+    if (!this.instances.has(task.parentInstanceId)) {
+      throw new McpToolError("chat_not_found", "The chat this task belongs to is gone.");
+    }
+    await this.sendMessage(task.parentInstanceId, buildHeldResultMessage(task));
+    this.db.markDelegatedTaskReleased(taskId, Date.now());
+    const released = this.db.getDelegatedTask(taskId) ?? task;
+    this.emitDelegatedTaskUpdate(released);
+    return released;
+  }
+
   /** The task behind a parent's `relay-task:<id>` agent key, if it is one of its own. */
   private findDelegatedTaskForAgent(
     parentId: string,
@@ -3505,7 +3542,10 @@ export class InstanceManager extends EventEmitter {
         .filter((id): id is string => !!id && present.has(id)),
     );
     const orphans = tasks
-      .filter((task) => !task.originToolUseId || !present.has(task.originToolUseId))
+      .filter(
+        (task) =>
+          !task.heldForUser && (!task.originToolUseId || !present.has(task.originToolUseId)),
+      )
       .sort((a, b) => a.createdAt - b.createdAt);
     for (const task of orphans) {
       let match: string | undefined;
@@ -3560,8 +3600,11 @@ export class InstanceManager extends EventEmitter {
     const endedAt = Date.now();
     const waiters = this.delegatedTaskWaiters.get(taskId);
     // A live `wait` caller marks delivery itself; the wake is scheduled anyway
-    // and finds nothing owed if it did.
-    const deliveredAt = outcome.drop ? endedAt : undefined;
+    // and finds nothing owed if it did. A held result is the user's to send
+    // ("Send to chat"), so it counts as delivered now and never wakes anyone,
+    // before or after a restart.
+    const held = this.db.getDelegatedTask(taskId)?.heldForUser === true;
+    const deliveredAt = outcome.drop || held ? endedAt : undefined;
     const changed = this.db.finishDelegatedTask(taskId, {
       status: outcome.status,
       result: outcome.result,
@@ -3765,8 +3808,11 @@ export class InstanceManager extends EventEmitter {
     this.dropQueuedTaskWake(parentId);
     for (const task of this.db.listDelegatedTasksForParent(parentId)) {
       if (task.status === "running") {
-        // A reopened child is a conversation the user resumed; leave it be.
-        if (task.firstEndedAt === undefined) this.cancelDelegatedTask(task.id, reason);
+        // A reopened child is a conversation the user resumed, and a task the
+        // user started (a review) isn't the parent's work: leave both be.
+        if (task.firstEndedAt === undefined && !task.heldForUser) {
+          this.cancelDelegatedTask(task.id, reason);
+        }
       } else if (task.deliveredAt === undefined) {
         this.db.markDelegatedTasksDelivered([task.id], Date.now());
       }
@@ -4603,15 +4649,6 @@ export class InstanceManager extends EventEmitter {
     };
     this.instances.set(id, instance);
 
-    if (options?.review?.sourceInstanceId) {
-      const source = this.instances.get(options.review.sourceInstanceId);
-      if (source) {
-        source.info.reviewInstanceId = id;
-        this.dbSave(source);
-        this.emit("instance:status", source.info.id, this.deriveInstanceView(source));
-      }
-    }
-
     this.wireProcessEvents(id, proc);
 
     if (resumeId) {
@@ -4727,8 +4764,8 @@ export class InstanceManager extends EventEmitter {
     const instance = this.instances.get(id);
     if (!instance) return false;
     const purge = options?.purge === true;
-    const reviewSourceId = instance.info.review?.sourceInstanceId;
 
+    // Legacy review chats go with their source (delegated reviews go below).
     const attachedReviewIds = this.getAttachedReviewIds(instance.info);
     for (const attachedReviewId of attachedReviewIds) {
       if (this.instances.has(attachedReviewId)) {
@@ -4758,16 +4795,6 @@ export class InstanceManager extends EventEmitter {
         status: "cancelled",
         statusDetail: "the child chat was deleted",
       });
-    }
-
-    if (reviewSourceId) {
-      const source = this.instances.get(reviewSourceId);
-      if (source?.info.reviewInstanceId === id) {
-        const [nextReviewId] = this.getAttachedReviewIds(source.info, id);
-        source.info.reviewInstanceId = nextReviewId;
-        this.dbSave(source);
-        this.emit("instance:status", source.info.id, this.deriveInstanceView(source));
-      }
     }
 
     if (instance.process) {
@@ -5022,35 +5049,11 @@ export class InstanceManager extends EventEmitter {
             filePaths: info.review.filePaths ? [...info.review.filePaths] : undefined,
           }
         : undefined,
-      reviewInstanceId: info.reviewInstanceId,
     };
   }
 
-  private deriveInstanceView(
-    instance: Instance,
-    lookup?: ReturnType<typeof indexReviews>,
-  ): InstanceInfo {
-    const info = this.cloneInstanceInfo(instance.info);
-    if (!info.reviewInstanceId) {
-      if (lookup) info.reviewInstanceId = lookup(info, true);
-      else {
-        const candidates: InstanceInfo[] = [];
-        for (const candidate of this.instances.values()) {
-          if (candidate.info.review && candidate.info.id !== info.id)
-            candidates.push(candidate.info);
-        }
-        info.reviewInstanceId = pickPreferredAttachedReview(info, candidates)?.id;
-      }
-    }
-    return info;
-  }
-
-  private liveReviewIndex() {
-    const reviews: InstanceInfo[] = [];
-    for (const instance of this.instances.values()) {
-      if (instance.info.review) reviews.push(instance.info);
-    }
-    return indexReviews(reviews);
+  private deriveInstanceView(instance: Instance): InstanceInfo {
+    return this.cloneInstanceInfo(instance.info);
   }
 
   private cloneProviderGlobalState(
@@ -5479,16 +5482,13 @@ export class InstanceManager extends EventEmitter {
       return [];
     }
     const managedKeys = this.collectManagedSessionKeys();
-    const lookup = this.liveReviewIndex();
-    return attachReviewLinks(
-      Array.from(this.instances.values())
-        .filter(
-          (i) =>
-            !!i.info.projectId &&
-            !isManagedShadowInstance(this.toManagedShadowIdentity(i), managedKeys),
-        )
-        .map((i) => this.deriveInstanceView(i, lookup)),
-    );
+    return Array.from(this.instances.values())
+      .filter(
+        (i) =>
+          !!i.info.projectId &&
+          !isManagedShadowInstance(this.toManagedShadowIdentity(i), managedKeys),
+      )
+      .map((i) => this.deriveInstanceView(i));
   }
 
   getInstance(id: string): InstanceInfo | undefined {
@@ -5526,7 +5526,6 @@ export class InstanceManager extends EventEmitter {
       transcriptPaths: managedTranscriptPaths,
     };
     const managedRows = this.db.getManagedByProjectId(projectId);
-    const lookup = this.liveReviewIndex();
     const slugs = this.projectSlugLookup();
 
     for (const instance of this.instances.values()) {
@@ -5555,7 +5554,7 @@ export class InstanceManager extends EventEmitter {
       if (isManagedShadowInstance(this.toManagedShadowIdentity(instance), managedKeys)) {
         continue;
       }
-      chats.set(instance.info.id, toChatSummaryInfo(this.deriveInstanceView(instance, lookup)));
+      chats.set(instance.info.id, toChatSummaryInfo(this.deriveInstanceView(instance)));
     }
 
     for (const row of managedRows) {
@@ -5579,7 +5578,7 @@ export class InstanceManager extends EventEmitter {
       }
     }
 
-    return sortChatsByLastActivity(attachReviewLinks(Array.from(chats.values())));
+    return sortChatsByLastActivity(Array.from(chats.values()));
   }
 
   async getWorkspaceEntries(id: string, query: string): Promise<WorkspaceEntry[] | null> {
@@ -11258,7 +11257,6 @@ export class InstanceManager extends EventEmitter {
       transcriptPath,
       modelOptions: restoredState.modelOptions,
       review: explicitReview,
-      reviewInstanceId: restoredState.reviewInstanceId,
     });
     if (builtRestore.info.projectId) {
       builtRestore.info.projectSlug = this._projectManager.getProject(
@@ -12705,22 +12703,6 @@ export class InstanceManager extends EventEmitter {
         instance.info.pendingPermission = undefined;
       }
 
-      this.emitInstanceStatus(instance);
-      this.dbSave(instance);
-      return true;
-    }).catch((err) => {
-      if (this.isInstanceNotFoundError(err)) return false;
-      throw err;
-    });
-  }
-
-  async setReviewInstance(id: string, reviewInstanceId: string): Promise<boolean> {
-    return this.enqueueInstanceMutation(id, async (instance) => {
-      const reviewInstance = this.instances.get(reviewInstanceId);
-      if (!reviewInstance) return false;
-      if (!reviewBelongsToSource(instance.info, reviewInstance.info)) return false;
-
-      instance.info.reviewInstanceId = reviewInstanceId;
       this.emitInstanceStatus(instance);
       this.dbSave(instance);
       return true;

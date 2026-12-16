@@ -43,7 +43,11 @@ import { reportCreateInstanceError } from "@/stores/process-limit-store";
 import { toast } from "sonner";
 import { useNavigate } from "@tanstack/react-router";
 import { getProjectName } from "@/lib/project-route";
-import { buildReviewSendBackMessage, getReviewSourceInstance } from "@/lib/review-session";
+import {
+  buildReviewSendBackMessage,
+  getReviewSourceInstance,
+  isReviewInstance,
+} from "@/lib/review-session";
 import { ArrowRightFromLine, FileX, X } from "lucide-react";
 import type { SpinOffPacket } from "@shared/types";
 import type { SuggestionCondition } from "@shared/types";
@@ -396,10 +400,9 @@ export function InstanceViewContent() {
   const [inlineReplyFragments, setInlineReplyFragments] = useState<InlineReplyFragment[]>(() =>
     loadInlineReplyFragments(shared.id),
   );
-  const reviewSource = shared.instance.review
-    ? getReviewSourceInstance(shared.instance, allInstances)
-    : null;
-  const isReviewMode = !!shared.instance.review || !!shared.embeddedSourceChat;
+  const isReview = isReviewInstance(shared.instance);
+  const reviewSource = isReview ? getReviewSourceInstance(shared.instance, allInstances) : null;
+  const isReviewMode = isReview || !!shared.embeddedSourceChat;
 
   useEffect(() => {
     setSpinOffMeta(loadSpinOffMeta(shared.id));
