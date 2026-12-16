@@ -887,6 +887,11 @@ export class SessionDB {
       CREATE INDEX IF NOT EXISTS idx_managed_sessions_provider_session_id ON managed_sessions(provider_session_id);
       CREATE INDEX IF NOT EXISTS idx_managed_sessions_transcript_path ON managed_sessions(transcript_path);
 
+      CREATE TABLE IF NOT EXISTS chat_reads (
+        instance_id TEXT PRIMARY KEY,
+        message_at INTEGER NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS outbox_receipts (
         id TEXT PRIMARY KEY,
         instance_id TEXT NOT NULL,
@@ -1473,6 +1478,27 @@ export class SessionDB {
     this.db
       .prepare("DELETE FROM delegated_tasks WHERE parent_instance_id = ?")
       .run(parentInstanceId);
+  }
+
+  listChatReads(): Record<string, number> {
+    const rows = this.db.prepare("SELECT instance_id, message_at FROM chat_reads").all();
+    return Object.fromEntries(rows.map((row) => [row.instance_id, row.message_at]));
+  }
+
+  /** A reconnect can replay an older browser's entire read history. */
+  advanceChatReads(reads: Record<string, number>): Record<string, number> {
+    const upsert = this.db.prepare(`
+      INSERT INTO chat_reads (instance_id, message_at) VALUES (?, ?)
+      ON CONFLICT(instance_id) DO UPDATE SET message_at = excluded.message_at
+      WHERE excluded.message_at > chat_reads.message_at
+    `);
+    return this.withTransaction(() => {
+      const changed: Record<string, number> = {};
+      for (const [id, at] of Object.entries(reads)) {
+        if (upsert.run(id, at).changes) changed[id] = at;
+      }
+      return changed;
+    });
   }
 
   /** Reserve before handing a message to a provider. A stale reservation means
@@ -2736,6 +2762,7 @@ ${buildSearchIndexSchemaSql()},
     this.syncSearchIndexForInstance(instanceId);
     if (!this.getManagedByInstanceId(instanceId)) {
       this.stmtDeleteSearchContent.run(instanceId);
+      this.db.prepare("DELETE FROM chat_reads WHERE instance_id = ?").run(instanceId);
     }
   }
 
@@ -2746,6 +2773,7 @@ ${buildSearchIndexSchemaSql()},
     this.syncSearchIndexForInstance(instanceId);
     if (!this.getByInstanceId(instanceId)) {
       this.stmtDeleteSearchContent.run(instanceId);
+      this.db.prepare("DELETE FROM chat_reads WHERE instance_id = ?").run(instanceId);
     }
   }
 

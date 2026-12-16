@@ -101,6 +101,20 @@ describe("SessionDB", () => {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
+  it("retains read timestamps across restarts and drops them on chat deletion", () => {
+    db.upsert(makeRow());
+    db.upsertManaged(makeManagedRow());
+    const reads = { "inst-1": 0, "m-1": 100 };
+    assert.deepEqual(db.advanceChatReads(reads), reads);
+    db.close();
+    db = new SessionDB(join(tempDir, "sessions.db"), noopLogger);
+    assert.deepEqual(db.listChatReads(), reads);
+    assert.deepEqual(db.advanceChatReads({ "inst-1": 10, "m-1": 80 }), { "inst-1": 10 });
+    db.deleteByInstanceId("inst-1");
+    db.deleteManagedByInstanceId("m-1");
+    assert.deepEqual(db.listChatReads(), {});
+  });
+
   describe("construction", () => {
     it("creates DB and tables on construction", () => {
       // DB was created in beforeEach; verify we can query the sessions table

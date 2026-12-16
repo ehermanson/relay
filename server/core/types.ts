@@ -1103,7 +1103,13 @@ export interface TerminalListPayload {
   scope: TerminalScope;
 }
 
+export interface ChatReadsMessage {
+  type: "chat_reads";
+  reads: Record<string, number>;
+}
+
 export type ClientMessage =
+  | ChatReadsMessage
   | MessagePayload
   | CancelPayload
   | ListInstancesPayload
@@ -1482,6 +1488,8 @@ export interface AgentUpdateMessage {
 
 export interface InstanceListMessage {
   type: "instance_list";
+  /** Full read snapshot on connection, including chats outside the live list. */
+  reads?: Record<string, number>;
   instances: InstanceInfo[];
 }
 
@@ -1748,6 +1756,7 @@ export interface HeartbeatMessage {
 }
 
 export type ServerMessage =
+  | ChatReadsMessage
   | ConnectedMessage
   | OutputMessage
   | UserMessage

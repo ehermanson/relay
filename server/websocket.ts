@@ -562,6 +562,7 @@ export function createWebSocketServer(
     sendMessage(ws, {
       type: "instance_list",
       instances: instanceManager.listInstances(),
+      reads: instanceManager.sessionDb.listChatReads(),
     });
     sendMessage(ws, {
       type: "provider_global_state_list",
@@ -599,6 +600,22 @@ export function createWebSocketServer(
         const message = JSON.parse(rawMessage) as ClientMessage;
 
         switch (message.type) {
+          case "chat_reads": {
+            const { reads } = message;
+            if (!reads || typeof reads !== "object" || Array.isArray(reads)) break;
+            const now = Date.now();
+            const valid = Object.entries(reads).filter(
+              ([id, at]) =>
+                Number.isSafeInteger(at) &&
+                at >= 0 &&
+                at <= now &&
+                instanceManager.getChatSummary(id),
+            );
+            if (!valid.length) break;
+            const changed = instanceManager.sessionDb.advanceChatReads(Object.fromEntries(valid));
+            if (Object.keys(changed).length) broadcast({ type: "chat_reads", reads: changed });
+            break;
+          }
           case "list_instances":
             sendMessage(ws, {
               type: "instance_list",

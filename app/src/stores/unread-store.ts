@@ -30,29 +30,35 @@ function mergeReads(current: Record<string, number>, incoming: Record<string, nu
   return merged;
 }
 
+function saveReads(lastReadAt: Record<string, number>) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(lastReadAt));
+  } catch {
+    // Keep the in-memory read marker when storage is unavailable.
+  }
+  return { lastReadAt };
+}
+
 export const useUnreadStore = create<UnreadState>()((set) => ({
   lastReadAt: load(),
   markRead: (id, timestamp) =>
     set((state) => {
       if (!Number.isFinite(timestamp) || (state.lastReadAt[id] ?? -1) >= timestamp) return state;
-      const next = mergeReads({ ...state.lastReadAt, [id]: timestamp }, load());
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // Keep the in-memory read marker when storage is unavailable.
-      }
-      return { lastReadAt: next };
+      return saveReads(mergeReads({ ...state.lastReadAt, [id]: timestamp }, load()));
     }),
 }));
 
+export function applyChatReads(incoming: Record<string, number>, persist = true) {
+  useUnreadStore.setState((state) => {
+    const lastReadAt = mergeReads(state.lastReadAt, incoming);
+    if (lastReadAt === state.lastReadAt) return state;
+    return persist ? saveReads(mergeReads(lastReadAt, load())) : { lastReadAt };
+  });
+}
+
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
-    if (event.key !== STORAGE_KEY) return;
-    const incoming = load();
-    useUnreadStore.setState((state) => {
-      const lastReadAt = mergeReads(state.lastReadAt, incoming);
-      return lastReadAt === state.lastReadAt ? state : { lastReadAt };
-    });
+    if (event.key === STORAGE_KEY) applyChatReads(load(), false);
   });
 }
 

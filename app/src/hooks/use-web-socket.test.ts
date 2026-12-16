@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useUnreadStore, selectHasUnread } from "@/stores/unread-store";
 import { useWebSocket } from "./use-web-socket";
 
 const HANDSHAKE_TIMEOUT = 10_000;
@@ -61,6 +62,46 @@ describe("useWebSocket reconnect behavior", () => {
     vi.restoreAllMocks();
     vi.useRealTimers();
     vi.stubGlobal("WebSocket", originalWebSocket);
+  });
+
+  it("reconciles browser reads, live updates and disconnected reads without echoing", () => {
+    useUnreadStore.setState({ lastReadAt: { chat: 50, local: 0 } });
+    const { result, unmount } = renderHook(() => useWebSocket());
+    const ws = MockWebSocket.instances[0]!;
+    const send = vi.spyOn(ws, "send");
+    const emit = (socket: MockWebSocket, message: unknown) =>
+      act(() => socket.onmessage?.({ data: JSON.stringify(message) }));
+    act(() => ws.emitOpen());
+    emit(ws, { type: "instance_list", instances: [], reads: { chat: 100 } });
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      JSON.stringify({ type: "chat_reads", reads: { local: 0 } }),
+    );
+    emit(ws, { type: "chat_reads", reads: { chat: 110 } });
+    const unread = (timestamp: number) =>
+      selectHasUnread(useUnreadStore.getState(), {
+        id: "chat",
+        lastMessage: { from: "assistant", text: "Done", timestamp },
+      });
+    expect(unread(110)).toBe(false);
+    expect(unread(111)).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    useUnreadStore.getState().markRead("chat", 111);
+    expect(send).toHaveBeenLastCalledWith(
+      JSON.stringify({ type: "chat_reads", reads: { chat: 111 } }),
+    );
+    act(() => result.current.reconnectNow());
+    useUnreadStore.getState().markRead("chat", 120);
+    const next = MockWebSocket.instances[1]!;
+    const resend = vi.spyOn(next, "send");
+    act(() => next.emitOpen());
+    emit(next, { type: "instance_list", instances: [], reads: { chat: 111, local: 0 } });
+    expect(resend).toHaveBeenCalledExactlyOnceWith(
+      JSON.stringify({ type: "chat_reads", reads: { chat: 120 } }),
+    );
+    expect(unread(120)).toBe(false);
+    unmount();
+    useUnreadStore.setState({ lastReadAt: {} });
+    localStorage.removeItem("relay-unread");
   });
 
   it("delivers duplicate status events without invalidating the list", () => {

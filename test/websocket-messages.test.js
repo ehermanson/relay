@@ -132,6 +132,23 @@ describe("WebSocket Messages — Additional Coverage", () => {
     return ready;
   }
 
+  it("shares reads across sign-ins and preserves the newest read on reconnect", async () => {
+    const { id } = manager.createInstance({ name: "Cross-device reads" });
+    const first = await connect(auth.createSession().id);
+    const second = await connect(auth.createSession().id);
+    await first.waitForHandshake();
+    await second.waitForHandshake();
+    first.send(JSON.stringify({ type: "chat_reads", reads: { [id]: 100, missing: 20 } }));
+    assert.deepEqual((await second.nextMessageOfType("chat_reads")).reads, { [id]: 100 });
+    for (const at of [50, -1, "200", Date.now() + 60000]) {
+      second.send(JSON.stringify({ type: "chat_reads", reads: { [id]: at } }));
+    }
+    second.send(JSON.stringify({ type: "list_instances" }));
+    await second.nextMessageOfType("instance_list");
+    const third = await connect(auth.createSession().id);
+    assert.deepEqual((await third.waitForHandshake())[1].reads, { [id]: 100 });
+  });
+
   describe("unsubscribe", () => {
     it("unsubscribes from an instance without error", async () => {
       const session = auth.createSession();

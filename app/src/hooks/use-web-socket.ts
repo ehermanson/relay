@@ -2,6 +2,7 @@ import { useReducer, useRef, useEffect, useState, useCallback } from "react";
 import { replaceEqualDeep } from "@tanstack/react-query";
 import type { ServerMessage, InstanceInfo, ClientMessage } from "@shared/types";
 import { useProviderRuntimeStore } from "@/stores/provider-runtime-store";
+import { applyChatReads, useUnreadStore } from "@/stores/unread-store";
 
 // Instance list reducer
 type InstanceAction =
@@ -62,6 +63,7 @@ export function useWebSocket() {
   // independently of the visual isConnected state (which has a grace period).
   const [connectionId, setConnectionId] = useState(0);
   const [instances, dispatch] = useReducer(instanceReducer, []);
+  const serverReads = useRef<Record<string, number> | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasConnectedRef = useRef(false);
@@ -113,6 +115,25 @@ export function useWebSocket() {
     return false;
   }, []);
 
+  const sendNewReads = useCallback(
+    (previous: Record<string, number>) => {
+      const known = serverReads.current;
+      if (!known) return;
+      const reads = Object.fromEntries(
+        Object.entries(useUnreadStore.getState().lastReadAt).filter(
+          ([id, at]) => at > (previous[id] ?? -1) && at > (known[id] ?? -1),
+        ),
+      );
+      if (Object.keys(reads).length) send({ type: "chat_reads", reads });
+    },
+    [send],
+  );
+
+  useEffect(
+    () => useUnreadStore.subscribe((_, previous) => sendNewReads(previous.lastReadAt)),
+    [sendNewReads],
+  );
+
   const subscribe = useCallback(
     (instanceId: string, lastSeenSequence?: number, replayEpoch?: number) => {
       send({ type: "subscribe", instanceId, lastSeenSequence, replayEpoch });
@@ -141,6 +162,7 @@ export function useWebSocket() {
     console.info(`${WS_LOG_PREFIX} connect attempt ${attempt} -> ${url}`);
     const ws = new WebSocket(url);
     wsRef.current = ws;
+    serverReads.current = null;
     clearHandshakeTimer();
     handshakeTimerRef.current = setTimeout(() => {
       if (wsRef.current !== ws || ws.readyState !== WebSocket.CONNECTING) return;
@@ -196,7 +218,17 @@ export function useWebSocket() {
           case "scan_complete":
             setIsSyncing(false);
             break;
+          case "chat_reads":
+            if (serverReads.current) Object.assign(serverReads.current, message.reads);
+            applyChatReads(message.reads);
+            break;
           case "instance_list":
+            if (message.reads) {
+              // Reconcile pre-sync browser history and reads made while disconnected.
+              serverReads.current = message.reads;
+              sendNewReads({});
+              applyChatReads(message.reads);
+            }
             dispatch({ type: "set_list", instances: message.instances });
             break;
           case "provider_global_state_list":
@@ -268,7 +300,13 @@ export function useWebSocket() {
         );
       }
     };
-  }, [clearHandshakeTimer, replaceSocket, setProviderGlobalStateList, updateProviderGlobalState]);
+  }, [
+    clearHandshakeTimer,
+    replaceSocket,
+    sendNewReads,
+    setProviderGlobalStateList,
+    updateProviderGlobalState,
+  ]);
 
   // Force an immediate reconnect regardless of current socket state.
   // Covers all four readyState cases so a manual retry or visibility-restore
