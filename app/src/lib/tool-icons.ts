@@ -39,6 +39,7 @@ export const TOOL_ICONS: Record<string, LucideIcon> = {
   Grep: Search,
   WebFetch: Globe,
   WebSearch: Globe,
+  Browser: Globe,
   Task: GitBranch,
   Agent: GitBranch,
   AskUserQuestion: MessageCircleQuestion,

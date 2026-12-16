@@ -22,6 +22,7 @@ import type {
 import { isInternalInjectedUserText, stripInjectedWrapper } from "#core/internal-user-messages.js";
 import { extFromPath } from "#core/paths.js";
 import { convertProposedPlanText } from "#core/proposed-plan.js";
+import { splitCodexBrowserComplete } from "#core/providers/codex-directives.js";
 import { buildTaskListActivityFromPlan } from "#core/tools.js";
 import { isPathWithinWorkspace } from "#core/workspace-paths.js";
 
@@ -846,7 +847,16 @@ export function convertCodexTranscriptEntry(
       return results;
     }
     if (conversation?.role === "assistant") {
-      for (const message of convertProposedPlanText(conversation.text, { raw: payload })) {
+      const item = asRecord(payload.item);
+      const directive = splitCodexBrowserComplete(
+        conversation.text,
+        typeof item?.id === "string" ? item.id : undefined,
+      );
+      for (const activity of directive?.activities ?? []) {
+        results.push({ timestamp, message: activity });
+      }
+      const text = directive ? directive.rest : conversation.text;
+      for (const message of convertProposedPlanText(text, { raw: payload })) {
         results.push({ timestamp, message });
       }
       return results;

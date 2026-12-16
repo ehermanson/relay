@@ -80,6 +80,7 @@ import {
   convertCodexTranscriptEntry,
   extractCodexConversationMessage,
 } from "#core/providers/codex-transcript.js";
+import { splitCodexBrowserComplete } from "#core/providers/codex-directives.js";
 import {
   antigravityBrainDirFromTranscriptPath,
   antigravitySessionIdFromTranscriptPath,
@@ -1332,7 +1333,9 @@ function readLastCodexMessage(jsonlPath: string): LastMessagePreview | null {
             }
             continue;
           }
-          const text = turn.text.trim();
+          // A browser-complete directive is an activity marker, not a reply.
+          const text = (splitCodexBrowserComplete(turn.text)?.rest ?? turn.text).trim();
+          if (!text) continue;
           const preview = text.length > 120 ? text.slice(0, 120) + "…" : text;
           return { text: preview, from: "assistant", timestamp };
         } catch {
@@ -7790,6 +7793,7 @@ export class InstanceManager extends EventEmitter {
       plans,
       stats,
       githubUrl,
+      isGitRepo: Boolean(directory) && isGitRepo(directory),
       tasks,
       skills,
     };

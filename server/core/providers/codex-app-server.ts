@@ -56,6 +56,10 @@ import type { ProviderSession } from "#core/provider.js";
 import { buildSessionInitEvent } from "#core/session-init.js";
 import { buildTaskListActivityFromPlan } from "#core/tools.js";
 import { ProposedPlanStreamParser } from "#core/proposed-plan.js";
+import {
+  CodexDirectiveStreamFilter,
+  splitCodexBrowserComplete,
+} from "#core/providers/codex-directives.js";
 import { isPathWithinWorkspace } from "#core/workspace-paths.js";
 import {
   findCodexBinary,
@@ -902,6 +906,7 @@ export class CodexAppServerSession extends EventEmitter implements ProviderSessi
   private _lastCompactionTurnId: string | null = null;
   private timeoutHandle: ReturnType<typeof setTimeout> | null = null;
   private readonly proposedPlanParser = new ProposedPlanStreamParser();
+  private readonly directiveFilter = new CodexDirectiveStreamFilter();
 
   // ---------------------------------------------------------------------------
   // Multi-agent (collaboration) state. `_sessionId` is the root thread; every
@@ -2084,13 +2089,10 @@ export class CodexAppServerSession extends EventEmitter implements ProviderSessi
         // above and never touch the plan parser.
         const delta = params.delta as string;
         if (delta) {
-          for (const message of this.proposedPlanParser.push(delta, params)) {
-            if (message.type === "output") {
-              this.emit("output", message as OutputMessage);
-            } else {
-              this.emit("activity", message as ActivityMessage);
-            }
-          }
+          const itemId = getString(params.itemId) ?? "message";
+          const { activities, rest } = this.directiveFilter.push(itemId, delta);
+          for (const activity of activities) this.emit("activity", activity);
+          this.pushRootText(rest, params);
         }
         break;
       }
@@ -2497,6 +2499,18 @@ export class CodexAppServerSession extends EventEmitter implements ProviderSessi
   }
 
   /** Emit an activity, attributing it to the child agent currently being converted. */
+  /** Root assistant text, through the `<proposed_plan>` parser. */
+  private pushRootText(text: string, raw?: unknown): void {
+    if (!text) return;
+    for (const message of this.proposedPlanParser.push(text, raw)) {
+      if (message.type === "output") {
+        this.emit("output", message as OutputMessage);
+      } else {
+        this.emit("activity", message as ActivityMessage);
+      }
+    }
+  }
+
   private emitActivity(activity: ActivityMessage): void {
     const agentId = this._activityAgentId;
     // A child's file_list still carries the whole workspace set; the agentId
@@ -2570,7 +2584,12 @@ export class CodexAppServerSession extends EventEmitter implements ProviderSessi
           const key = `${threadId}:${item.id}`;
           const buffered = this.childTextBuffers.get(key);
           this.childTextBuffers.delete(key);
-          const text = getString((item as AgentMessageItem).text) ?? buffered;
+          const fullText = getString((item as AgentMessageItem).text) ?? buffered;
+          const directive = fullText ? splitCodexBrowserComplete(fullText, item.id) : null;
+          for (const activity of directive?.activities ?? []) {
+            this.emit("activity", { ...activity, agentId: threadId });
+          }
+          const text = directive ? directive.rest : fullText;
           if (text) {
             this.emit("output", {
               type: "output",
@@ -2802,7 +2821,8 @@ export class CodexAppServerSession extends EventEmitter implements ProviderSessi
     switch (item.type) {
       case "agentMessage": {
         // Full message on completion (delta already streamed it incrementally).
-        // No need to re-emit — the deltas already provided the text.
+        // Only release text the directive filter was still holding back.
+        this.pushRootText(this.directiveFilter.finish(item.id), item);
         break;
       }
 
@@ -2943,6 +2963,7 @@ export class CodexAppServerSession extends EventEmitter implements ProviderSessi
 
     // If plan deltas were accumulated, feed them as a <proposed_plan> block
     // so the parser emits an ExitPlanMode activity for the plan-review flow.
+    this.pushRootText(this.directiveFilter.finishAll(), raw);
     const prePlanMessages: Array<OutputMessage | ActivityMessage> = [];
     if (this._planDeltaBuffer) {
       const planContent = this._planDeltaBuffer.trim();

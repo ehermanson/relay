@@ -785,6 +785,57 @@ describe("CodexAppServerSession", () => {
     session.close();
   });
 
+  it("turns a streamed ::browser-complete message into a Browser activity", async () => {
+    const harness = createHarness();
+    const session = new CodexAppServerSession({
+      cwd: "/tmp/project",
+      logger: noopLogger,
+      spawnProcess: harness.spawnProcess,
+      codexPath: "codex",
+    });
+    const outputs = collectEvents(session, "output");
+    const activities = collectEvents(session, "activity");
+
+    session.send("check the page");
+    const child = harness.children[0];
+    autoRespond(child);
+    await tick(50);
+
+    const write = (method, params) =>
+      child.stdout.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
+    write("turn/started", {
+      threadId: "thread-001",
+      turn: { id: "turn-1", items: [], status: "inProgress", error: null },
+    });
+    for (const delta of ["::browser-", 'complete{title="Opened sign-in', ' page"}']) {
+      write("item/agentMessage/delta", { threadId: "thread-001", itemId: "msg-1", delta });
+    }
+    write("item/completed", {
+      threadId: "thread-001",
+      item: {
+        type: "agentMessage",
+        id: "msg-1",
+        text: '::browser-complete{title="Opened sign-in page"}',
+      },
+    });
+    write("item/agentMessage/delta", {
+      threadId: "thread-001",
+      itemId: "msg-2",
+      delta: "All set.",
+    });
+    write("turn/completed", {
+      threadId: "thread-001",
+      turn: { id: "turn-1", items: [], status: "completed", error: null },
+    });
+    await tick();
+
+    const text = outputs.map(([o]) => o.text).join("");
+    assert.equal(text, "All set.");
+    const browser = activities.filter(([a]) => a.tool === "Browser").map(([a]) => a.activity);
+    assert.deepEqual(browser, ["tool_use", "tool_result"]);
+    session.close();
+  });
+
   it("normalizes proposed_plan blocks into ExitPlanMode activity during streaming", async () => {
     const harness = createHarness();
     const session = new CodexAppServerSession({

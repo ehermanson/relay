@@ -370,6 +370,7 @@ A Workstream is a long-lived, account-scoped grouping of chats for one effort: a
 
 ### Project Settings
 
+- **A project may be a plain folder.** Only explicit registration (`POST /api/projects` → `addProject(…, { allowNonGit: true })`) accepts a non-git directory; it is stored by realpath with `repoRoot: null`. Automatic registration (`createInstance` on an unknown cwd, `recoverProjectsFromSessionDirectories`) stays git-only so arbitrary working directories never become projects. `refreshGitInfo` follows a folder gaining or losing `.git`. Sessions match a plain-folder project by exact directory only (no subfolder matching). UI: `ProjectArtifacts.isGitRepo === false` hides the project `GitStatusBar`; chat surfaces key off `getChatBranch` (no branch → no Full Diff / click-to-diff, no "Whole branch" review scope, no git-status suggestion query). Create project still runs `git init`. The add-project form searches repos, and a query starting with `/` or `~` browses any folder (Tab completes, Enter adds).
 - Per-project settings stored in `projects` table: `custom_instructions`, `default_provider`, `default_model`
 - Custom instructions and task guidance should be delivered as structured session bootstrap context when the provider supports it; avoid rewriting the first user message unless falling back for compatibility
 - Default provider/model are used when creating new sessions within the project
@@ -423,6 +424,10 @@ Subagents/teammates are represented through one shared contract in `types.ts`: `
 
 - Code-mode `exec` calls arrive as `custom_tool_call` with freeform JavaScript in `input`; outputs may be arrays of `input_text`/image blocks. `codex-tool-activity.ts` preserves scripts as `ExecuteCode` activities and extracts bounded text output, shared with app-server dynamic tools. Do not require JSON arguments or expose base64 image data as result text.
 - A tool call without structured input is not necessarily a progress update. Only known `Running...` progress entries are hidden; legacy freeform input in `detail` remains expandable. Code-mode batches keep their script and combined output; v2 `CommandExecution` items additionally supply the inner shell commands and `parsed_cmd` metadata. Replay preserves these inner commands and deduplicates by ID against direct `exec_command` calls.
+
+### Codex App Directives
+
+- Codex Desktop renders some leaf directives in assistant text as UI. The bundled browser plugin tells the model to send a standalone commentary message containing only `::browser-complete{title="<headline>"}` when browser work ends. `codex-directives.ts` turns a message that starts with it into a completed `Browser` activity (tool_use + tool_result, Globe icon), live (`CodexDirectiveStreamFilter` holds back a message's start only while it could still be one) and on replay; text after it is kept, and chat previews skip it. Other directives (`::code-comment`, `::git-*`) only appear in prompts so far and still render as text.
 
 ### Codex Command Labels
 
