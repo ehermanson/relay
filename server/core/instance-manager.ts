@@ -6431,7 +6431,7 @@ export class InstanceManager extends EventEmitter {
   // instance's full agent map also contains potentially older transcript data.
   private readonly liveAgentUpdates = new WeakMap<
     ProviderSession,
-    Map<string, { agent: AgentInfo; statusAt: number }>
+    Map<string, { agent: AgentInfo; statusAt: number; firstAt: number }>
   >();
 
   getHistory(id: string): HistoryEntry[] {
@@ -6492,7 +6492,15 @@ export class InstanceManager extends EventEmitter {
           : mergeAgentInfo(message.agent, live.agent);
         history[i] = { ...entry, message: { ...message, agent } };
       }
-      for (const { agent } of remaining.values()) {
+      // Only the last 1000 entries survive the parse. An agent first seen
+      // before that window lost its card with the trimmed turns; appending it
+      // would stack long-finished agents at the bottom of the chat. Keep it
+      // only while it is still working, since it has nowhere else to show.
+      const windowStart = history[0]?.timestamp ?? 0;
+      for (const { agent, firstAt } of remaining.values()) {
+        const finished =
+          agent.status === "completed" || agent.status === "failed" || agent.status === "stopped";
+        if (firstAt < windowStart && finished) continue;
         history.push({
           timestamp: history.at(-1)?.timestamp ?? agent.startedAt ?? instance.info.createdAt,
           message: { type: "agent_update", agent },
@@ -12227,6 +12235,7 @@ export class InstanceManager extends EventEmitter {
           updates.set(patch.agentId, {
             agent: mergeAgentInfo(prior?.agent, patch),
             statusAt: patch.status ? Date.now() : (prior?.statusAt ?? 0),
+            firstAt: prior?.firstAt ?? Date.now(),
           });
           this.pushHistory(live, message);
           live.info.lastActivityAt = Date.now();

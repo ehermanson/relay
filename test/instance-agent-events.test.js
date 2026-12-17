@@ -213,6 +213,39 @@ describe("live delegated-agent frames", () => {
     assert.equal(last.message.agent.model, "updated");
   });
 
+  it("does not append finished live agents from before the replay window", async () => {
+    const { manager, proc, instance, id } = await bootChat();
+    for (const agent of [
+      { agentId: "old-done", name: "old-done", status: "completed" },
+      { agentId: "old-running", name: "old-running", status: "running" },
+    ]) {
+      proc.emit("agentUpdate", { type: "agent_update", agent });
+    }
+    await tick();
+    // The retained transcript window starts after those agents were first seen,
+    // as when their turns were trimmed from a long chat's history.
+    instance.jsonlPath = join(instance.info.workingDirectory, "session.jsonl");
+    writeFileSync(
+      instance.jsonlPath,
+      JSON.stringify({
+        type: "user",
+        timestamp: new Date().toISOString(),
+        message: { role: "user", content: "later turn" },
+      }) + "\n",
+    );
+    await tick();
+    proc.emit("agentUpdate", {
+      type: "agent_update",
+      agent: { agentId: "new-done", name: "new-done", status: "completed" },
+    });
+    await tick();
+    const agents = manager
+      .getHistory(id)
+      .filter((e) => e.message.type === "agent_update")
+      .map((e) => e.message.agent.agentId);
+    assert.deepEqual(agents, ["old-running", "new-done"]);
+  });
+
   it("child output/activity never flips an idle chat back to processing", async () => {
     const { manager, proc, instance, id } = await bootChat();
     const outputs = [];
