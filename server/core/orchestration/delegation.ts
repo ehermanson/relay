@@ -22,6 +22,7 @@ export function relayTaskAgentKey(taskId: string): string {
 /** How much a mode lets an agent do without asking. Equal ranks are peers. */
 const RUNTIME_MODE_RANK: Record<ProviderRuntimeMode, number> = {
   plan: 0,
+  restricted: 1,
   "approval-required": 1,
   "writes-only": 2,
   auto: 2,

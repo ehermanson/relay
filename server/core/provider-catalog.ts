@@ -312,6 +312,10 @@ export const DEFAULT_PROVIDER_CAPABILITIES: Record<ProviderKind, ProviderCapabil
         label: "Plan",
         description: "Stay in planning mode for this chat",
       },
+      restricted: {
+        label: "Restricted",
+        description: "Deny all permission prompts; suited for read-only or analysis workloads",
+      },
     },
   },
   codex: {

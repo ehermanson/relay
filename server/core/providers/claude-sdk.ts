@@ -1514,6 +1514,8 @@ class ClaudeSdkSessionImpl extends EventEmitter implements ClaudeSdkSession {
       sdkOptions.permissionMode = "bypassPermissions";
     } else if (this._runtimeMode === "auto") {
       sdkOptions.permissionMode = "auto";
+    } else if (this._runtimeMode === "restricted") {
+      sdkOptions.permissionMode = "dontAsk";
     }
 
     // Always set canUseTool so we can toggle bypass at runtime.
@@ -1722,7 +1724,8 @@ class ClaudeSdkSessionImpl extends EventEmitter implements ClaudeSdkSession {
       mode !== "approval-required" &&
       mode !== "full-access" &&
       mode !== "plan" &&
-      mode !== "auto"
+      mode !== "auto" &&
+      mode !== "restricted"
     ) {
       this.logger.warn(`[SdkSession] Unknown runtime mode: ${mode}`);
       return;
@@ -1736,7 +1739,9 @@ class ClaudeSdkSessionImpl extends EventEmitter implements ClaudeSdkSession {
           ? "bypassPermissions"
           : mode === "auto"
             ? "auto"
-            : "default";
+            : mode === "restricted"
+              ? "dontAsk"
+              : "default";
     this.query.setPermissionMode(permissionMode).catch((err) => {
       this.logger.warn(`[SdkSession] setPermissionMode error: ${err}`);
     });
