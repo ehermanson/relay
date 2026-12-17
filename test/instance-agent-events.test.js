@@ -37,7 +37,7 @@ class FakeProviderSession extends EventEmitter {
   setRuntimeMode() {}
   setSessionId() {}
   getRuntimeBinding() {
-    return { provider: "claude", providerSessionId: "fake-session" };
+    return { provider: this.provider, providerSessionId: "fake-session" };
   }
   respondToRequest() {
     return false;
@@ -54,7 +54,7 @@ describe("live delegated-agent frames", () => {
     for (const fn of cleanups.splice(0)) fn();
   });
 
-  async function bootChat() {
+  async function bootChat(provider = "claude") {
     const tempDir = mkdtempSync(join(tmpdir(), "relay-agent-events-"));
     const manager = new InstanceManager(
       resolveConfig({
@@ -71,8 +71,9 @@ describe("live delegated-agent frames", () => {
       rmSync(tempDir, { recursive: true, force: true });
     });
     const proc = new FakeProviderSession();
+    proc.provider = provider;
     manager.createProviderSession = () => proc;
-    const info = manager.createInstance({ provider: "claude" });
+    const info = manager.createInstance({ provider });
     await manager.sendMessage(info.id, "delegate this");
     await tick();
     const instance = manager.instances.get(info.id);
@@ -80,6 +81,66 @@ describe("live delegated-agent frames", () => {
     assert.equal(instance.info.status, "processing");
     return { manager, proc, instance, id: info.id };
   }
+
+  it("replays the streamed Codex prefix until the completed item takes over", async () => {
+    const { manager, proc, instance, id } = await bootChat("codex");
+    const transcript = join(instance.info.workingDirectory, "session.jsonl");
+    const record = (payload) =>
+      JSON.stringify({ type: "event_msg", timestamp: new Date().toISOString(), payload }) + "\n";
+    writeFileSync(transcript, record({ type: "user_message", message: "delegate this" }));
+    const answers = () =>
+      manager
+        .getHistory(id)
+        .flatMap(({ message }) =>
+          message.type === "output" && message.text ? [message.text] : [],
+        );
+    const delta = (text) =>
+      proc.emit("output", { type: "output", text, isWaiting: false, raw: { itemId: "answer" } });
+    const prefix = "**Build installed.**\n\n```sh\ncheck\n```\n\n- one\n- two\n\nI'm";
+    const suffix = " leaning toward the former.";
+    proc.emit("activity", {
+      type: "activity",
+      activity: "tool_use",
+      tool: "Bash",
+      toolUseId: "cmd",
+      description: "Check build",
+    });
+    delta(prefix.slice(0, 10));
+    delta(prefix.slice(10));
+    await tick();
+    instance.jsonlPath = transcript;
+    proc.getRuntimeBinding = () => ({
+      provider: "codex",
+      providerSessionId: "fake-session",
+      transcriptPath: transcript,
+    });
+    assert.deepEqual(answers(), [prefix]);
+    assert.deepEqual(answers(), [prefix], "a passive read must not erase live output");
+    delta(suffix);
+    await tick();
+    assert.deepEqual(answers(), [prefix + suffix]);
+    appendFileSync(
+      transcript,
+      record({
+        type: "item_completed",
+        item: {
+          type: "AgentMessage",
+          id: "answer",
+          content: [{ type: "Text", text: prefix + suffix }],
+        },
+      }),
+    );
+    assert.deepEqual(answers(), [prefix + suffix], "disk catching up must not double the answer");
+    proc.emit("output", { type: "output", text: "", isWaiting: true });
+    await tick();
+    assert.equal(instance.info.status, "idle");
+    assert.deepEqual(answers(), [prefix + suffix]);
+    assert.equal(
+      manager.getHistory(id).some((e) => e.message.activity === "tool_use"),
+      false,
+      "idle replay returns to the canonical transcript",
+    );
+  });
 
   it("keeps the latest agent state on full replay when the transcript lags", async () => {
     const { manager, proc, instance, id } = await bootChat();

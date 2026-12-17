@@ -6442,14 +6442,24 @@ export class InstanceManager extends EventEmitter {
       instance.jsonlPath ??
       instance.providerBinding?.transcriptPath ??
       instance.externalState?.jsonlPath;
-    if (!transcriptPath || !existsSync(transcriptPath)) {
-      this.noteTranscriptPresence(instance, false);
+    const hasTranscript = !!transcriptPath && existsSync(transcriptPath);
+    this.noteTranscriptPresence(instance, hasTranscript);
+
+    // Codex writes completed items, not the deltas already broadcast to
+    // subscribers. A full replay advances the cursor past those deltas, so
+    // reparsing here would lose the prefix AND overwrite the live accumulator.
+    // Use the same bounded history that fed the socket until the turn ends.
+    const streamingCodex =
+      instance.info.provider === "codex" &&
+      instance.process &&
+      instance.hydrated &&
+      instance.info.status === "processing";
+    if (!hasTranscript || streamingCodex) {
       return this.buildHistoryView(
         instance.history,
         this.withDetectedFileChanges(id, instance.files),
       );
     }
-    this.noteTranscriptPresence(instance, true);
 
     const hydrateStartedAt = Date.now();
     const { parsed, cacheHit } = this.parseProviderTranscriptCached(
