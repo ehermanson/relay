@@ -164,21 +164,32 @@ export function AutomationsPage() {
 
           {/* Filter & tab bar */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-1 rounded-lg border border-border/60 bg-surface p-0.5 text-[0.8125rem]">
+            <div
+              role="tablist"
+              className="flex rounded-lg border border-border bg-surface/60 p-0.5 text-[0.8125rem]"
+            >
               <button
                 type="button"
+                role="tab"
+                aria-selected={tab === "project"}
                 onClick={() => setTab("project")}
                 className={`rounded-md px-3 py-1 font-medium transition-colors ${
-                  tab === "project" ? "bg-accent text-on-accent" : "text-muted hover:text-text"
+                  tab === "project"
+                    ? "bg-surface-hover text-text-bright shadow-sm"
+                    : "text-muted hover:text-text"
                 }`}
               >
                 Standing ({projectCount})
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={tab === "followup"}
                 onClick={() => setTab("followup")}
                 className={`rounded-md px-3 py-1 font-medium transition-colors ${
-                  tab === "followup" ? "bg-accent text-on-accent" : "text-muted hover:text-text"
+                  tab === "followup"
+                    ? "bg-surface-hover text-text-bright shadow-sm"
+                    : "text-muted hover:text-text"
                 }`}
               >
                 Follow-ups ({followupCount})

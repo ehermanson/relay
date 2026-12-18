@@ -380,7 +380,7 @@ export function AutomationFormDialog({
                   onClick={() => setPresetMode(mode)}
                   className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                     presetMode === mode
-                      ? "bg-accent text-on-accent"
+                      ? "bg-accent text-white"
                       : "bg-surface text-muted hover:bg-surface-hover hover:text-text"
                   }`}
                 >
