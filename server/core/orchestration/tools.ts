@@ -58,7 +58,22 @@ import {
   type UiNode,
 } from "#core/ui-render.js";
 import {
+  formatAutomationSchedule,
+  parseAutomationLink,
+  previewNextRuns,
+  relayAutomationLink,
+} from "#core/automation-schedule.js";
+import {
+  AutomationError,
+  type CreateAutomationInput,
+  type UpdateAutomationInput,
+} from "#core/automation-manager.js";
+import {
   DEFAULT_ACCOUNT_ID,
+  type Automation,
+  type AutomationKind,
+  type AutomationPushPolicy,
+  type AutomationSummary,
   type DelegatedTaskInfo,
   type HistoryEntry,
   type InstanceInfo,
@@ -178,6 +193,27 @@ export interface OrchestrationHost {
     callerId: string,
     scope: ArtifactListScope,
   ): { artifacts: ArtifactSummary[]; workstream?: { id: string; name: string } };
+  /** Active automation-owned turn for `instanceId`, when one is currently running. */
+  getActiveAutomationTurn?(
+    instanceId: string,
+  ): { runId: string; automationId: string; kind: AutomationKind } | null;
+  listAutomations?(filter: {
+    accountId: string;
+    projectId?: string;
+    kind?: AutomationKind;
+  }): AutomationSummary[];
+  createAutomation?(callerId: string, input: CreateAutomationInput): Promise<Automation>;
+  updateAutomation?(
+    callerId: string,
+    id: string,
+    patch: UpdateAutomationInput,
+    options?: { selfPause?: boolean },
+  ): Promise<Automation>;
+  deleteAutomation?(callerId: string, id: string): Promise<boolean>;
+  reportAutomationOutcome?(
+    callerId: string,
+    input: { outcome: "quiet" | "attention"; headline?: string; artifactId?: string },
+  ): { runId: string; outcome: "quiet" | "attention"; headline?: string };
 }
 
 /**
@@ -423,6 +459,7 @@ const delegateTask: Tool = {
   },
   async handler(args, ctx) {
     const caller = requireCaller(ctx);
+    assertNotInAutomationTurn(ctx, "delegate_task");
     const task = optionalString(args, "task");
     if (!task) throw new McpToolError("invalid_request", "task is required.");
     // Removed with Spaces. Older Codex threads keep guidance that mentions it,
@@ -505,6 +542,7 @@ const taskStatus: Tool = {
   annotations: { title: "Task status", readOnlyHint: true, openWorldHint: false },
   handler(args, ctx) {
     const caller = requireCaller(ctx);
+    assertNotInAutomationTurn(ctx, "task_cancel");
     const task = requireTaskInAccount(args, ctx, caller);
     return summarizeTask(task, ctx, { fullResult: true });
   },
@@ -529,6 +567,7 @@ const taskCancel: Tool = {
   },
   handler(args, ctx) {
     const caller = requireCaller(ctx);
+    assertNotInAutomationTurn(ctx, "task_cancel");
     const task = requireTaskInAccount(args, ctx, caller);
     if (task.parentInstanceId !== caller.id) {
       throw new McpToolError(
@@ -587,6 +626,7 @@ const chatCreate: Tool = {
   },
   async handler(args, ctx) {
     requireCaller(ctx);
+    assertNotInAutomationTurn(ctx, "chat_create");
     const message = optionalString(args, "message");
     if (!message) throw new McpToolError("invalid_request", "message is required.");
     const target = args.target === undefined || args.target === null ? {} : args.target;
@@ -661,6 +701,7 @@ const chatSend: Tool = {
   },
   async handler(args, ctx) {
     const caller = requireCaller(ctx);
+    assertNotInAutomationTurn(ctx, "chat_send");
     const message = optionalString(args, "message");
     if (!message) throw new McpToolError("invalid_request", "message is required.");
     const chat = requireOtherChat(args, ctx, caller);
@@ -1086,6 +1127,526 @@ const artifactList: Tool = {
   },
 };
 
+function summarizeAutomation(auto: Automation | AutomationSummary) {
+  const latest = "latestRun" in auto ? auto.latestRun : null;
+  const spec = {
+    scheduleKind: auto.scheduleKind,
+    cronExpr: auto.cronExpr,
+    intervalMs: auto.intervalMs,
+    runAt: auto.runAt,
+    timezone: auto.timezone,
+    preset: auto.schedulePreset,
+  };
+  return {
+    id: auto.id,
+    link: relayAutomationLink(auto.id),
+    kind: auto.kind,
+    name: auto.name,
+    projectId: auto.projectId,
+    ...(auto.workstreamId ? { workstreamId: auto.workstreamId } : {}),
+    schedule: formatAutomationSchedule(spec),
+    scheduleKind: auto.scheduleKind,
+    ...(auto.cronExpr ? { cron: auto.cronExpr } : {}),
+    ...(auto.intervalMs ? { intervalMinutes: Math.round(auto.intervalMs / 60_000) } : {}),
+    ...(auto.runAt ? { runAt: new Date(auto.runAt).toISOString() } : {}),
+    timezone: auto.timezone,
+    nextRunAt: auto.nextRunAt ? new Date(auto.nextRunAt).toISOString() : null,
+    enabled: auto.enabled,
+    ...(auto.pausedReason ? { pausedReason: auto.pausedReason } : {}),
+    runtimeMode: auto.runtimeMode,
+    pushPolicy: auto.pushPolicy,
+    ...(latest
+      ? {
+          latestRun: {
+            id: latest.id,
+            status: latest.status,
+            ...(latest.outcome ? { outcome: latest.outcome } : {}),
+            ...(latest.headline ? { headline: latest.headline } : {}),
+            ...(latest.instanceId ? { chatLink: relayChatLink(latest.instanceId) } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+function parseRunAtInput(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw === "number" && Number.isFinite(raw)) return Math.round(raw);
+  if (typeof raw === "string" && raw.trim()) {
+    const parsed = Date.parse(raw.trim());
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  throw new McpToolError("invalid_request", "runAt must be an ISO-8601 timestamp or epoch ms.");
+}
+
+function mapAutomationError(err: unknown): never {
+  if (err instanceof McpToolError) throw err;
+  if (err instanceof AutomationError) throw new McpToolError(err.code, err.message);
+  throw err;
+}
+
+function assertNotInAutomationTurn(ctx: OrchestrationCallContext, toolName: string): void {
+  if (ctx.host.getActiveAutomationTurn?.(ctx.callerId)) {
+    throw new McpToolError(
+      "forbidden_in_automation",
+      `${toolName} cannot be called during an unattended automation turn.`,
+    );
+  }
+}
+
+function assertCanManageAutomations(caller: InstanceInfo, ctx: OrchestrationCallContext): void {
+  if (caller.external) {
+    throw new McpToolError("forbidden", "External sessions cannot manage automations.");
+  }
+  if (caller.delegation) {
+    throw new McpToolError("forbidden", "Delegated child chats cannot create or edit automations.");
+  }
+  if (caller.aside || caller.review) {
+    throw new McpToolError("forbidden", "Aside and review chats cannot manage automations.");
+  }
+  if (caller.automation) {
+    throw new McpToolError(
+      "forbidden_in_automation",
+      "Automation run chats cannot create automations.",
+    );
+  }
+  assertNotInAutomationTurn(ctx, "automation_create");
+}
+
+const automationList: Tool = {
+  name: "automation_list",
+  description:
+    "List scheduled Automations and active follow-ups in this account (defaults to this project unless projectId is omitted with allProjects: true). Returns each automation's relay://automation/<id> link, schedule, next run, and latest status.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      projectId: { type: "string", description: "Filter to a specific project ID." },
+      allProjects: {
+        type: "boolean",
+        description: "List automations across all projects in this account.",
+      },
+      kind: { type: "string", enum: ["project", "followup"] },
+    },
+    additionalProperties: false,
+  },
+  annotations: {
+    title: "List automations",
+    readOnlyHint: true,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  handler(args, ctx) {
+    const caller = requireCaller(ctx);
+    if (!ctx.host.listAutomations) {
+      throw new McpToolError("unavailable", "Automations are not enabled on this server.");
+    }
+    const accountId = ctx.host.accountIdOf(caller);
+    const projectId =
+      args.allProjects === true
+        ? undefined
+        : (optionalString(args, "projectId") ?? caller.projectId);
+    if (projectId) {
+      const project = ctx.host.getProject(projectId);
+      if (!project || !projectInAccount(project, accountId)) {
+        throw new McpToolError("project_not_found", `No project ${projectId} in this account.`);
+      }
+    }
+    const kindRaw = optionalString(args, "kind");
+    if (kindRaw && kindRaw !== "project" && kindRaw !== "followup") {
+      throw new McpToolError("invalid_request", "kind must be 'project' or 'followup'.");
+    }
+    const items = ctx.host.listAutomations({
+      accountId,
+      projectId,
+      kind: kindRaw as AutomationKind | undefined,
+    });
+    return {
+      total: items.length,
+      automations: items.map(summarizeAutomation),
+    };
+  },
+};
+
+const automationCreate: Tool = {
+  name: "automation_create",
+  description:
+    "Create a scheduled Automation (active immediately). Set kind: 'project' for a recurring or one-shot project workflow that runs in a fresh chat (min 15m recurring cadence; provide cron, intervalMinutes, or runAt), or kind: 'followup' for a one-shot reminder/check-in delivered back into this chat (min 1m delay; provide delayMinutes or runAt). Cite the returned relay://automation/<id> link in your reply.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      kind: {
+        type: "string",
+        enum: ["project", "followup"],
+        description: "'project' (fresh chat workflow) or 'followup' (one-shot into this chat).",
+      },
+      name: { type: "string", description: "Short name (required for kind: 'project')." },
+      prompt: { type: "string", description: "Self-contained instructions to execute when due." },
+      projectId: {
+        type: "string",
+        description: "Project ID (kind: 'project' only; defaults to this chat's project).",
+      },
+      workstreamId: {
+        type: "string",
+        description: "Optional Workstream ID (kind: 'project' only).",
+      },
+      cron: {
+        type: "string",
+        description: "5-field POSIX cron expression (kind: 'project' only).",
+      },
+      intervalMinutes: {
+        type: "integer",
+        minimum: 15,
+        description: "Fixed interval in minutes (kind: 'project' only, min 15).",
+      },
+      delayMinutes: {
+        type: "number",
+        minimum: 1,
+        description: "Minutes from now for one-shot follow-up (kind: 'followup' only, min 1).",
+      },
+      runAt: {
+        type: ["string", "number"],
+        description: "One-shot ISO-8601 timestamp or epoch ms.",
+      },
+      timezone: { type: "string", description: "IANA timezone (defaults to server timezone)." },
+      target: {
+        type: "object",
+        properties: {
+          provider: { type: "string", enum: PROVIDERS },
+          model: { type: "string" },
+        },
+        additionalProperties: false,
+      },
+      runtimeMode: { type: "string", enum: DELEGATE_RUNTIME_MODES },
+      pushPolicy: { type: "string", enum: ["attention", "always", "off"] },
+      timeoutMinutes: { type: "integer", minimum: 1, maximum: 240 },
+    },
+    required: ["kind", "prompt"],
+    additionalProperties: false,
+  },
+  annotations: {
+    title: "Create automation",
+    readOnlyHint: false,
+    destructiveHint: false,
+    openWorldHint: false,
+  },
+  async handler(args, ctx) {
+    const caller = requireCaller(ctx);
+    assertCanManageAutomations(caller, ctx);
+    if (!ctx.host.createAutomation) {
+      throw new McpToolError("unavailable", "Automations are not enabled on this server.");
+    }
+    const kindRaw = optionalString(args, "kind");
+    if (kindRaw !== "project" && kindRaw !== "followup") {
+      throw new McpToolError("invalid_request", "kind must be 'project' or 'followup'.");
+    }
+    const prompt = optionalString(args, "prompt");
+    if (!prompt) throw new McpToolError("invalid_request", "prompt is required.");
+
+    if (kindRaw === "followup") {
+      if (
+        args.cron !== undefined ||
+        args.intervalMinutes !== undefined ||
+        args.workstreamId !== undefined ||
+        args.projectId !== undefined ||
+        args.target !== undefined ||
+        args.runtimeMode !== undefined
+      ) {
+        throw new McpToolError(
+          "invalid_request",
+          "kind: 'followup' only accepts prompt, name, delayMinutes or runAt, timezone, and pushPolicy.",
+        );
+      }
+      if (!caller.projectId) {
+        throw new McpToolError(
+          "invalid_request",
+          "This chat is not attached to a registered project.",
+        );
+      }
+      let runAt = parseRunAtInput(args.runAt);
+      if (args.delayMinutes !== undefined) {
+        if (runAt !== undefined) {
+          throw new McpToolError("invalid_request", "Specify delayMinutes or runAt, not both.");
+        }
+        if (typeof args.delayMinutes !== "number" || !Number.isFinite(args.delayMinutes)) {
+          throw new McpToolError("invalid_request", "delayMinutes must be a number.");
+        }
+        runAt = Date.now() + Math.round(args.delayMinutes * 60_000);
+      }
+      if (runAt === undefined) {
+        throw new McpToolError("invalid_request", "Follow-ups require delayMinutes or runAt.");
+      }
+      const fallbackName = prompt.split("\n")[0]?.trim().slice(0, 60) || "Scheduled follow-up";
+      try {
+        const created = await ctx.host.createAutomation(ctx.callerId, {
+          kind: "followup",
+          projectId: caller.projectId,
+          targetInstanceId: caller.id,
+          name: optionalString(args, "name") ?? fallbackName,
+          prompt,
+          scheduleKind: "once",
+          runAt,
+          timezone: optionalString(args, "timezone"),
+          pushPolicy: optionalString(args, "pushPolicy") as AutomationPushPolicy | undefined,
+        });
+        return {
+          automation: summarizeAutomation(created),
+        };
+      } catch (err) {
+        mapAutomationError(err);
+      }
+    }
+
+    // kind === "project"
+    if (args.delayMinutes !== undefined) {
+      throw new McpToolError(
+        "invalid_request",
+        "delayMinutes is only for kind: 'followup'. Use cron, intervalMinutes, or runAt.",
+      );
+    }
+    const name = optionalString(args, "name");
+    if (!name) throw new McpToolError("invalid_request", "name is required for kind: 'project'.");
+    const projectId = optionalString(args, "projectId") ?? caller.projectId;
+    if (!projectId) {
+      throw new McpToolError("invalid_request", "projectId is required.");
+    }
+
+    const cron = optionalString(args, "cron");
+    const intervalMinutes =
+      typeof args.intervalMinutes === "number" && Number.isFinite(args.intervalMinutes)
+        ? Math.round(args.intervalMinutes)
+        : undefined;
+    const runAt = parseRunAtInput(args.runAt);
+    const scheduleChoices = [
+      cron !== undefined,
+      intervalMinutes !== undefined,
+      runAt !== undefined,
+    ].filter(Boolean).length;
+    if (scheduleChoices !== 1) {
+      throw new McpToolError(
+        "invalid_request",
+        "Provide exactly one of cron, intervalMinutes, or runAt.",
+      );
+    }
+
+    const target = args.target === undefined || args.target === null ? {} : args.target;
+    if (typeof target !== "object" || Array.isArray(target)) {
+      throw new McpToolError("invalid_request", "target must be an object.");
+    }
+    const provider =
+      (optionalString(target as Record<string, unknown>, "provider") as ProviderKind | undefined) ??
+      caller.provider;
+    const explicitModel = optionalString(target as Record<string, unknown>, "model");
+    const model =
+      explicitModel ??
+      (provider === caller.provider
+        ? (caller.providerStatus?.effectiveModel ?? caller.stats?.model ?? caller.preferredModel)
+        : undefined);
+    const runtimeMode = optionalString(args, "runtimeMode") as ProviderRuntimeMode | undefined;
+    const timeoutMinutes =
+      typeof args.timeoutMinutes === "number" && Number.isFinite(args.timeoutMinutes)
+        ? Math.round(args.timeoutMinutes)
+        : undefined;
+
+    try {
+      const created = await ctx.host.createAutomation(ctx.callerId, {
+        kind: "project",
+        projectId,
+        workstreamId: optionalString(args, "workstreamId") ?? null,
+        name,
+        prompt,
+        scheduleKind: cron ? "cron" : intervalMinutes !== undefined ? "interval" : "once",
+        cronExpr: cron ?? null,
+        intervalMs: intervalMinutes !== undefined ? intervalMinutes * 60_000 : null,
+        runAt: runAt ?? null,
+        timezone: optionalString(args, "timezone"),
+        provider,
+        model: model ?? null,
+        runtimeMode,
+        pushPolicy: optionalString(args, "pushPolicy") as AutomationPushPolicy | undefined,
+        timeoutMs: timeoutMinutes !== undefined ? timeoutMinutes * 60_000 : undefined,
+      });
+      const nextRuns = previewNextRuns(
+        {
+          scheduleKind: created.scheduleKind,
+          cronExpr: created.cronExpr,
+          intervalMs: created.intervalMs,
+          runAt: created.runAt,
+          timezone: created.timezone,
+        },
+        3,
+      ).map((ms) => new Date(ms).toISOString());
+      return {
+        automation: summarizeAutomation(created),
+        nextRuns,
+      };
+    } catch (err) {
+      mapAutomationError(err);
+    }
+  },
+};
+
+const automationUpdate: Tool = {
+  name: "automation_update",
+  description:
+    "Pause, resume, reschedule, edit, or delete an Automation in this account. Pass automation as a relay://automation/<id> link or ID. During an automation run, only pausing its own automation (enabled: false) is permitted.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      automation: { type: "string", description: "relay://automation/<id> link or automation ID." },
+      enabled: { type: "boolean", description: "Set false to pause, true to resume." },
+      delete: { type: "boolean", description: "Set true to archive/delete this automation." },
+      name: { type: "string" },
+      prompt: { type: "string" },
+      cron: { type: "string" },
+      intervalMinutes: { type: "integer", minimum: 15 },
+      runAt: { type: ["string", "number"] },
+      timezone: { type: "string" },
+      pushPolicy: { type: "string", enum: ["attention", "always", "off"] },
+      runtimeMode: { type: "string", enum: DELEGATE_RUNTIME_MODES },
+    },
+    required: ["automation"],
+    additionalProperties: false,
+  },
+  annotations: {
+    title: "Update automation",
+    readOnlyHint: false,
+    destructiveHint: false,
+    openWorldHint: false,
+  },
+  async handler(args, ctx) {
+    const caller = requireCaller(ctx);
+    if (caller.external || caller.delegation || caller.aside || caller.review) {
+      throw new McpToolError("forbidden", "This chat cannot update automations.");
+    }
+    if (!ctx.host.updateAutomation || !ctx.host.deleteAutomation) {
+      throw new McpToolError("unavailable", "Automations are not enabled on this server.");
+    }
+    const rawId = optionalString(args, "automation");
+    const id = rawId ? parseAutomationLink(rawId, true) : null;
+    if (!id) throw new McpToolError("invalid_request", "automation must be a valid link or ID.");
+
+    // During an active automation turn, allow ONLY self-pause (monotonic narrowing).
+    const activeTurn = ctx.host.getActiveAutomationTurn?.(ctx.callerId);
+    if (activeTurn) {
+      const otherFields = [
+        "delete",
+        "name",
+        "prompt",
+        "cron",
+        "intervalMinutes",
+        "runAt",
+        "timezone",
+        "pushPolicy",
+        "runtimeMode",
+      ].some((key) => args[key] !== undefined);
+      if (id !== activeTurn.automationId || args.enabled !== false || otherFields) {
+        throw new McpToolError(
+          "forbidden_in_automation",
+          "During an automation run, automation_update may only pause its own automation (enabled: false).",
+        );
+      }
+    }
+
+    try {
+      if (args.delete === true) {
+        const deleted = await ctx.host.deleteAutomation(ctx.callerId, id);
+        if (!deleted) throw new McpToolError("not_found", `Automation ${id} not found.`);
+        return { deleted: true, id, link: relayAutomationLink(id) };
+      }
+
+      const patch: UpdateAutomationInput = {};
+      if (typeof args.enabled === "boolean") patch.enabled = args.enabled;
+      const name = optionalString(args, "name");
+      if (name !== undefined) patch.name = name;
+      const prompt = optionalString(args, "prompt");
+      if (prompt !== undefined) patch.prompt = prompt;
+      const cron = optionalString(args, "cron");
+      if (cron !== undefined) {
+        patch.scheduleKind = "cron";
+        patch.cronExpr = cron;
+      }
+      if (typeof args.intervalMinutes === "number" && Number.isFinite(args.intervalMinutes)) {
+        patch.scheduleKind = "interval";
+        patch.intervalMs = Math.round(args.intervalMinutes) * 60_000;
+      }
+      if (args.runAt !== undefined) {
+        patch.scheduleKind = "once";
+        patch.runAt = parseRunAtInput(args.runAt) ?? null;
+      }
+      const timezone = optionalString(args, "timezone");
+      if (timezone !== undefined) patch.timezone = timezone;
+      const pushPolicy = optionalString(args, "pushPolicy") as AutomationPushPolicy | undefined;
+      if (pushPolicy !== undefined) patch.pushPolicy = pushPolicy;
+      const runtimeMode = optionalString(args, "runtimeMode") as ProviderRuntimeMode | undefined;
+      if (runtimeMode !== undefined) patch.runtimeMode = runtimeMode;
+
+      const updated = await ctx.host.updateAutomation(ctx.callerId, id, patch, {
+        selfPause: Boolean(activeTurn),
+      });
+      return { automation: summarizeAutomation(updated) };
+    } catch (err) {
+      mapAutomationError(err);
+    }
+  },
+};
+
+const automationReport: Tool = {
+  name: "automation_report",
+  description:
+    "Report the outcome of the current Automation run. Call with outcome: 'quiet' if nothing needs the user's attention, or outcome: 'attention' with a concise 1-line headline (and optional relay://artifact/<id> link) to surface this run into the user's Inbox.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      outcome: { type: "string", enum: ["quiet", "attention"] },
+      headline: {
+        type: "string",
+        description: "Concise 1-line summary for run history & notification.",
+      },
+      artifact: {
+        type: "string",
+        description: "Optional relay://artifact/<id> link produced by this run.",
+      },
+    },
+    required: ["outcome"],
+    additionalProperties: false,
+  },
+  annotations: {
+    title: "Report automation outcome",
+    readOnlyHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  handler(args, ctx) {
+    requireCaller(ctx);
+    if (!ctx.host.reportAutomationOutcome) {
+      throw new McpToolError("unavailable", "Automations are not enabled on this server.");
+    }
+    const outcome = optionalString(args, "outcome");
+    if (outcome !== "quiet" && outcome !== "attention") {
+      throw new McpToolError("invalid_request", "outcome must be 'quiet' or 'attention'.");
+    }
+    const headline = optionalString(args, "headline");
+    const artifactRaw = optionalString(args, "artifact");
+    let artifactId: string | undefined;
+    if (artifactRaw) {
+      const ref = parseArtifactReference(artifactRaw);
+      if (!ref) {
+        throw new McpToolError("invalid_request", "artifact must be a relay://artifact/<id> link.");
+      }
+      artifactId = ref.id;
+    }
+    try {
+      return ctx.host.reportAutomationOutcome(ctx.callerId, {
+        outcome,
+        headline,
+        artifactId,
+      });
+    } catch (err) {
+      mapAutomationError(err);
+    }
+  },
+};
+
 export const RELAY_ORCHESTRATION_TOOLS: ReadonlyArray<Tool> = [
   relayCapabilities,
   delegateTask,
@@ -1101,6 +1662,10 @@ export const RELAY_ORCHESTRATION_TOOLS: ReadonlyArray<Tool> = [
   artifactWrite,
   artifactRead,
   artifactList,
+  automationList,
+  automationCreate,
+  automationUpdate,
+  automationReport,
 ];
 
 /** Inline result size for tool replies other than `task_status`. */

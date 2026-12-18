@@ -486,6 +486,10 @@ export function createWebSocketServer(
     broadcast({ type: "artifacts_changed", artifactId });
   });
 
+  instanceManager.on("automations:changed", (automationId?: string, runId?: string) => {
+    broadcast({ type: "automations_changed", automationId, runId });
+  });
+
   instanceManager.on("tasks:changed", (projectId: string) => {
     broadcast({ type: "tasks_changed", projectId });
   });

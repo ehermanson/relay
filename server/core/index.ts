@@ -60,6 +60,29 @@ export type { ClaudeProcessEvents } from "#core/claude-process.js";
 
 export { InstanceManager } from "#core/instance-manager.js";
 export type { InstanceManagerEvents } from "#core/instance-manager.js";
+export { AutomationManager, AutomationError } from "#core/automation-manager.js";
+export type {
+  AutomationActorContext,
+  AutomationManagerOptions,
+  AutomationNotificationEvent,
+  CreateAutomationInput,
+  UpdateAutomationInput,
+} from "#core/automation-manager.js";
+export {
+  AGENT_MIN_RECURRING_INTERVAL_MS,
+  USER_MIN_RECURRING_INTERVAL_MS,
+  FOLLOWUP_MIN_DELAY_MS,
+  DEFAULT_AUTOMATION_TIMEOUT_MS,
+  MAX_AUTOMATION_TIMEOUT_MS,
+  DEFAULT_DAILY_RUN_BUDGET,
+  computeNextRunAt,
+  formatAutomationSchedule,
+  parseAutomationLink,
+  presetToSchedule,
+  previewNextRuns,
+  relayAutomationLink,
+  validateAutomationSchedule,
+} from "#core/automation-schedule.js";
 
 export { TerminalManager } from "#core/terminal-manager.js";
 export type { TerminalManagerEvents } from "#core/terminal-manager.js";

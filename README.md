@@ -40,6 +40,7 @@ Right now, the main supported providers are:
 - See chats that were started in the terminal and take them over from the UI
 - Use built-in git actions like branch switch, fetch, pull, and push
 - Let one chat delegate tasks to other chats, across providers, and follow them from the parent chat
+- Schedule recurring project **Automations** (daily triage, PR reviews, log checks, weekly reports) and one-shot in-chat follow-ups from the **Automations** view or directly from any chat; quiet runs stay out of your Inbox while runs needing attention surface with notifications
 - Change provider, model, reasoning level, and runtime mode when the provider supports it
 - Attach photos, documents, and videos to chats; videos support inline playback and files up to 100 MB (playback depends on browser codec support). Agents receive videos as local file attachments.
 - Keep drafting during a connection interruption. Messages sent while disconnected are saved with attachments on this device and delivered when Relay reconnects while the app is open. If delivery is uncertain, Relay asks you to check the chat before retrying.

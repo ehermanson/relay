@@ -24,7 +24,25 @@ import { classifyLargeUserText } from "@/lib/message-rendering";
 import { hasAnchorInItems, isMainStreamAgent } from "@/lib/agents";
 import { mergeAgentInfo } from "@shared/agent-info";
 import { HTML_RENDER_EVENT, readHtmlRenderReference } from "@shared/html-render";
+import type { AutomationEventReference } from "@shared/types";
 import { ARTIFACT_EVENT, readArtifactEventReference } from "@shared/artifacts";
+
+function readAutomationEventReference(payload: unknown): AutomationEventReference | null {
+  if (!payload || typeof payload !== "object") return null;
+  const p = payload as Partial<AutomationEventReference>;
+  if (typeof p.automationId !== "string" || !p.automationId || typeof p.name !== "string") {
+    return null;
+  }
+  return {
+    automationId: p.automationId,
+    name: p.name,
+    kind: p.kind === "followup" ? "followup" : "project",
+    scheduleSummary: typeof p.scheduleSummary === "string" ? p.scheduleSummary : "",
+    nextRunAt: typeof p.nextRunAt === "number" ? p.nextRunAt : null,
+    runtimeMode: (p.runtimeMode ?? "full-access") as AutomationEventReference["runtimeMode"],
+    checkoutPath: typeof p.checkoutPath === "string" ? p.checkoutPath : null,
+  };
+}
 import { readUiView, UI_RENDER_EVENT } from "@shared/ui-render";
 import { upsertUiViewItem } from "@/lib/ui-render-layout";
 import { INTERACTIVE_TOOLS } from "@shared/tools";
@@ -581,6 +599,11 @@ export function replayHistory(history: HistoryEntry[]): ReplayResult {
         } else if (msg.event === ARTIFACT_EVENT) {
           const artifact = readArtifactEventReference(msg.payload);
           if (artifact) main.push({ kind: "artifact", artifact, timestamp: entry.timestamp });
+        } else if (msg.event === "automation_created") {
+          const automation = readAutomationEventReference(msg.payload);
+          if (automation) {
+            main.push({ kind: "automation-created", automation, timestamp: entry.timestamp });
+          }
         } else if (msg.event === UI_RENDER_EVENT) {
           const view = readUiView(msg.payload);
           if (view) main.push({ kind: "ui-render", view, timestamp: entry.timestamp });
@@ -1245,6 +1268,17 @@ function coreReducer(state: State, action: Action): State {
         return {
           ...state,
           items: [...state.items, { kind: "artifact", artifact, timestamp: Date.now() }],
+        };
+      }
+      if (action.message.event === "automation_created") {
+        const automation = readAutomationEventReference(action.message.payload);
+        if (!automation) return state;
+        return {
+          ...state,
+          items: [
+            ...state.items,
+            { kind: "automation-created", automation, timestamp: Date.now() },
+          ],
         };
       }
       if (action.message.event === UI_RENDER_EVENT) {

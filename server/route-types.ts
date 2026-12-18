@@ -1,6 +1,7 @@
 import type { HttpBindings } from "@hono/node-server";
 import type { Session } from "#core/types.js";
 import type { AuthManager } from "#server/auth.js";
+import type { AutomationManager } from "#core/automation-manager.js";
 import type { InstanceManager } from "#core/instance-manager.js";
 import type { RelayConfig } from "#server/config.js";
 import type { UpdateService } from "#server/update-manager.js";
@@ -18,6 +19,7 @@ export interface HttpDeps {
   config: RelayConfig;
   auth: AuthManager;
   instanceManager: InstanceManager;
+  automationManager?: AutomationManager;
   startedAt: number;
   packageVersion: string;
   selfGitInfo: { branch: string; isWorktree: boolean } | null;

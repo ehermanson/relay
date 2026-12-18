@@ -43,6 +43,10 @@ export const RELAY_TOOL_NAMES = [
   "artifact_write",
   "artifact_read",
   "artifact_list",
+  "automation_list",
+  "automation_create",
+  "automation_update",
+  "automation_report",
 ] as const;
 
 /** Link form agents use to refer to a chat; the UI resolves it to the live title. */
@@ -78,7 +82,8 @@ Output worth keeping (a report, dashboard, design doc) is an artifact: publish i
 - \`chat_list\` lists the project's chats; \`chat_read\` reads one chat's conversation. Given a chat link or id, read it before you answer about it.
 - \`chat_send\` messages another chat (a follow-up for a child, or a chat the user pointed you to); then \`chat_wait\` returns its reply. Message other chats only when the user or your task calls for it, and never answer a chat that is waiting on its user. Messaging a finished delegate reopens its task; its reply comes back as a task update unless you \`chat_wait\` for it.
 - Refer to a chat by its \`link\` (\`relay://chat/<id>\`), verbatim — never by title or bare id.
-- If you are a delegated child, do the work yourself. Start no delegates unless your task says to.`;
+- If you are a delegated child, do the work yourself. Start no delegates unless your task says to.
+- Use \`automation_create\` for recurring project automations (\`kind: "project"\`) or one-shot follow-ups in this chat (\`kind: "followup"\`), and \`automation_list\`/\`automation_update\` to manage them. Refer to automations by their \`relay://automation/<id>\` link.`;
 
 /** Claude defers MCP tools behind ToolSearch; tell it how to load them. */
 export const RELAY_ORCHESTRATION_CLAUDE_NOTE = `If the Relay tools are not loaded yet, load them with ToolSearch \`select:${RELAY_TOOL_NAMES.map((tool) => `${RELAY_MCP_CLAUDE_TOOL_PREFIX}${tool}`).join(",")}\`.`;
@@ -96,4 +101,4 @@ export function withoutRelayMcpServer<T extends { name: string }>(
 
 /** Returned in the MCP `initialize` result; some clients surface it to the model. */
 export const RELAY_MCP_SERVER_INSTRUCTIONS =
-  "Relay tools. html_render shows screenshots, charts, diagrams, or mockups inline in this chat; ui_render shows native status views, tables, and choices, updatable in place. Use them when showing beats telling. artifact_write keeps a versioned HTML or Markdown document any chat can read by its relay://artifact/<id> link. Also: read and message other chats, start new chats (chat_create), and delegate tasks to child chats on any provider. After an async delegate_task, end your turn; completion wakes you. Refer to chats by their relay://chat/<id> link.";
+  "Relay tools. html_render shows screenshots, charts, diagrams, or mockups inline in this chat; ui_render shows native status views, tables, and choices, updatable in place. Use them when showing beats telling. artifact_write keeps a versioned HTML or Markdown document any chat can read by its relay://artifact/<id> link. Also: read and message other chats, start new chats (chat_create), delegate tasks to child chats on any provider, and schedule automations or one-shot follow-ups (automation_create, relay://automation/<id>). After an async delegate_task, end your turn; completion wakes you. Refer to chats by their relay://chat/<id> link.";

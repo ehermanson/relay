@@ -15,9 +15,11 @@ import { Route as SplatRouteImport } from './routes/$'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AppSandboxRouteImport } from './routes/_app/sandbox'
+import { Route as AppAutomationsIndexRouteImport } from './routes/_app/automations/index'
 import { Route as AppWorkstreamsWorkstreamIdRouteImport } from './routes/_app/workstreams/$workstreamId'
 import { Route as AppSettingsSplatRouteImport } from './routes/_app/settings/$'
 import { Route as AppProjectsProjectIdRouteImport } from './routes/_app/projects/$projectId'
+import { Route as AppAutomationsAutomationIdRouteImport } from './routes/_app/automations/$automationId'
 import { Route as AppProjectsProjectIdIndexRouteImport } from './routes/_app/projects/$projectId/index'
 import { Route as AppProjectsProjectIdTasksIndexRouteImport } from './routes/_app/projects/$projectId/tasks/index'
 import { Route as AppProjectsProjectIdSpacesIndexRouteImport } from './routes/_app/projects/$projectId/spaces/index'
@@ -59,6 +61,11 @@ const AppSandboxRoute = AppSandboxRouteImport.update({
   path: '/sandbox',
   getParentRoute: () => AppRoute,
 } as any)
+const AppAutomationsIndexRoute = AppAutomationsIndexRouteImport.update({
+  id: '/automations/',
+  path: '/automations/',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppWorkstreamsWorkstreamIdRoute =
   AppWorkstreamsWorkstreamIdRouteImport.update({
     id: '/workstreams/$workstreamId',
@@ -75,6 +82,12 @@ const AppProjectsProjectIdRoute = AppProjectsProjectIdRouteImport.update({
   path: '/projects/$projectId',
   getParentRoute: () => AppRoute,
 } as any)
+const AppAutomationsAutomationIdRoute =
+  AppAutomationsAutomationIdRouteImport.update({
+    id: '/automations/$automationId',
+    path: '/automations/$automationId',
+    getParentRoute: () => AppRoute,
+  } as any)
 const AppProjectsProjectIdIndexRoute =
   AppProjectsProjectIdIndexRouteImport.update({
     id: '/',
@@ -148,9 +161,11 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/sandbox': typeof AppSandboxRoute
   '/settings': typeof AppSettingsRouteWithChildren
+  '/automations/$automationId': typeof AppAutomationsAutomationIdRoute
   '/projects/$projectId': typeof AppProjectsProjectIdRouteWithChildren
   '/settings/$': typeof AppSettingsSplatRoute
   '/workstreams/$workstreamId': typeof AppWorkstreamsWorkstreamIdRoute
+  '/automations/': typeof AppAutomationsIndexRoute
   '/projects/$projectId/': typeof AppProjectsProjectIdIndexRoute
   '/projects/$projectId/chats/$chatId': typeof AppProjectsProjectIdChatsChatIdRoute
   '/projects/$projectId/plans/$planSlug': typeof AppProjectsProjectIdPlansPlanSlugRoute
@@ -169,8 +184,10 @@ export interface FileRoutesByTo {
   '/sandbox': typeof AppSandboxRoute
   '/settings': typeof AppSettingsRouteWithChildren
   '/': typeof AppIndexRoute
+  '/automations/$automationId': typeof AppAutomationsAutomationIdRoute
   '/settings/$': typeof AppSettingsSplatRoute
   '/workstreams/$workstreamId': typeof AppWorkstreamsWorkstreamIdRoute
+  '/automations': typeof AppAutomationsIndexRoute
   '/projects/$projectId': typeof AppProjectsProjectIdIndexRoute
   '/projects/$projectId/chats/$chatId': typeof AppProjectsProjectIdChatsChatIdRoute
   '/projects/$projectId/plans/$planSlug': typeof AppProjectsProjectIdPlansPlanSlugRoute
@@ -191,9 +208,11 @@ export interface FileRoutesById {
   '/_app/sandbox': typeof AppSandboxRoute
   '/_app/settings': typeof AppSettingsRouteWithChildren
   '/_app/': typeof AppIndexRoute
+  '/_app/automations/$automationId': typeof AppAutomationsAutomationIdRoute
   '/_app/projects/$projectId': typeof AppProjectsProjectIdRouteWithChildren
   '/_app/settings/$': typeof AppSettingsSplatRoute
   '/_app/workstreams/$workstreamId': typeof AppWorkstreamsWorkstreamIdRoute
+  '/_app/automations/': typeof AppAutomationsIndexRoute
   '/_app/projects/$projectId/': typeof AppProjectsProjectIdIndexRoute
   '/_app/projects/$projectId/chats/$chatId': typeof AppProjectsProjectIdChatsChatIdRoute
   '/_app/projects/$projectId/plans/$planSlug': typeof AppProjectsProjectIdPlansPlanSlugRoute
@@ -214,9 +233,11 @@ export interface FileRouteTypes {
     | '/login'
     | '/sandbox'
     | '/settings'
+    | '/automations/$automationId'
     | '/projects/$projectId'
     | '/settings/$'
     | '/workstreams/$workstreamId'
+    | '/automations/'
     | '/projects/$projectId/'
     | '/projects/$projectId/chats/$chatId'
     | '/projects/$projectId/plans/$planSlug'
@@ -235,8 +256,10 @@ export interface FileRouteTypes {
     | '/sandbox'
     | '/settings'
     | '/'
+    | '/automations/$automationId'
     | '/settings/$'
     | '/workstreams/$workstreamId'
+    | '/automations'
     | '/projects/$projectId'
     | '/projects/$projectId/chats/$chatId'
     | '/projects/$projectId/plans/$planSlug'
@@ -256,9 +279,11 @@ export interface FileRouteTypes {
     | '/_app/sandbox'
     | '/_app/settings'
     | '/_app/'
+    | '/_app/automations/$automationId'
     | '/_app/projects/$projectId'
     | '/_app/settings/$'
     | '/_app/workstreams/$workstreamId'
+    | '/_app/automations/'
     | '/_app/projects/$projectId/'
     | '/_app/projects/$projectId/chats/$chatId'
     | '/_app/projects/$projectId/plans/$planSlug'
@@ -322,6 +347,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSandboxRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/automations/': {
+      id: '/_app/automations/'
+      path: '/automations'
+      fullPath: '/automations/'
+      preLoaderRoute: typeof AppAutomationsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/workstreams/$workstreamId': {
       id: '/_app/workstreams/$workstreamId'
       path: '/workstreams/$workstreamId'
@@ -341,6 +373,13 @@ declare module '@tanstack/react-router' {
       path: '/projects/$projectId'
       fullPath: '/projects/$projectId'
       preLoaderRoute: typeof AppProjectsProjectIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/automations/$automationId': {
+      id: '/_app/automations/$automationId'
+      path: '/automations/$automationId'
+      fullPath: '/automations/$automationId'
+      preLoaderRoute: typeof AppAutomationsAutomationIdRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/projects/$projectId/': {
@@ -474,16 +513,20 @@ interface AppRouteChildren {
   AppSandboxRoute: typeof AppSandboxRoute
   AppSettingsRoute: typeof AppSettingsRouteWithChildren
   AppIndexRoute: typeof AppIndexRoute
+  AppAutomationsAutomationIdRoute: typeof AppAutomationsAutomationIdRoute
   AppProjectsProjectIdRoute: typeof AppProjectsProjectIdRouteWithChildren
   AppWorkstreamsWorkstreamIdRoute: typeof AppWorkstreamsWorkstreamIdRoute
+  AppAutomationsIndexRoute: typeof AppAutomationsIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppSandboxRoute: AppSandboxRoute,
   AppSettingsRoute: AppSettingsRouteWithChildren,
   AppIndexRoute: AppIndexRoute,
+  AppAutomationsAutomationIdRoute: AppAutomationsAutomationIdRoute,
   AppProjectsProjectIdRoute: AppProjectsProjectIdRouteWithChildren,
   AppWorkstreamsWorkstreamIdRoute: AppWorkstreamsWorkstreamIdRoute,
+  AppAutomationsIndexRoute: AppAutomationsIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

@@ -840,6 +840,33 @@ export interface InstanceInfo {
    * reached through the parent's agent card and Agents sidecar.
    */
   delegation?: ChatDelegation;
+  /**
+   * Set when this chat was created by an Automation run. Unsurfaced runs
+   * (`!surfacedAt`) stay out of the main Inbox until they report attention,
+   * fail, need user input, or a user sends a message in them.
+   */
+  automation?: ChatAutomation;
+}
+
+/** Lineage of a chat created by an Automation run (see `InstanceInfo.automation`). */
+export interface ChatAutomation {
+  automationId: string;
+  runId: string;
+  /** Hydrated from `automations.name`; absent when the automation was deleted. */
+  automationName?: string;
+  /** Hydrated from `automation_runs.status`. */
+  runStatus?: AutomationRunStatus;
+  /** Hydrated from `automation_runs.outcome`. */
+  outcome?: AutomationRunOutcome | null;
+  /** Hydrated from `automation_runs.headline`. */
+  headline?: string;
+  /**
+   * When this run became visible in the Inbox. Absent while the run is quiet
+   * (`run_only`); once stamped, the chat behaves like an ordinary Inbox chat.
+   */
+  surfacedAt?: number;
+  /** True once a human has sent a message in this run chat (persists across restarts). */
+  humanInteracted?: boolean;
 }
 
 /** Lineage of a delegated child chat (see `InstanceInfo.delegation`). */
@@ -1278,6 +1305,8 @@ export type SystemEventType =
   | "ui_render"
   /** An artifact version a chat wrote; payload is an `ArtifactEventReference`. */
   | "artifact"
+  /** An automation or scheduled follow-up created from this chat; payload is `AutomationEventReference`. */
+  | "automation_created"
   /** Full-disk or storage-quota error prevented saving the transcript or ~/.claude.json. */
   | "session_writes_lost"
   /** SDK `system/informational` notice (notice/suggestion/warning levels). */
@@ -1550,6 +1579,12 @@ export interface ArtifactsChangedMessage {
   artifactId: string;
 }
 
+export interface AutomationsChangedMessage {
+  type: "automations_changed";
+  automationId?: string;
+  runId?: string;
+}
+
 // ── Terminal server messages ──────────────────────────────────────────
 
 export interface TerminalCreatedMessage {
@@ -1779,6 +1814,7 @@ export type ServerMessage =
   | ProjectsChangedMessage
   | TasksChangedMessage
   | ArtifactsChangedMessage
+  | AutomationsChangedMessage
   | TerminalCreatedMessage
   | TerminalOutputMessage
   | TerminalExitMessage
@@ -1983,4 +2019,129 @@ export interface ProjectArtifacts {
   tasks: Task[] | null;
   /** Installed skills discovered from .claude/skills/, ~/.claude/skills/, etc. */
   skills: SkillInfo[];
+}
+
+// =============================================================================
+// Automation Types
+// =============================================================================
+
+export type AutomationKind = "project" | "followup";
+export type AutomationScheduleKind = "cron" | "interval" | "once";
+export type AutomationPushPolicy = "attention" | "always" | "off";
+export type AutomationRunTrigger = "schedule" | "manual" | "catch_up";
+export type AutomationRunStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "interrupted"
+  | "skipped"
+  | "cancelled";
+export type AutomationRunOutcome = "quiet" | "attention" | "error";
+
+export type AutomationSchedulePreset =
+  | { kind: "interval"; everyMinutes: number }
+  | { kind: "daily"; hour: number; minute: number }
+  | { kind: "weekdays"; hour: number; minute: number }
+  | { kind: "weekly"; daysOfWeek: number[]; hour: number; minute: number }
+  | { kind: "once"; runAt: number }
+  | { kind: "cron"; expr: string };
+
+export interface AutomationScheduleSpec {
+  scheduleKind: AutomationScheduleKind;
+  cronExpr?: string | null;
+  intervalMs?: number | null;
+  runAt?: number | null;
+  timezone: string;
+  preset?: AutomationSchedulePreset | null;
+}
+
+export interface Automation {
+  id: string;
+  accountId: string;
+  projectId: string;
+  workstreamId?: string | null;
+  kind: AutomationKind;
+  name: string;
+  prompt: string;
+  scheduleKind: AutomationScheduleKind;
+  schedulePreset?: AutomationSchedulePreset | null;
+  cronExpr?: string | null;
+  intervalMs?: number | null;
+  runAt?: number | null;
+  timezone: string;
+  nextRunAt: number | null;
+  provider?: ProviderKind | null;
+  model?: string | null;
+  modelOptions?: ProviderModelOptions | null;
+  runtimeMode: ProviderRuntimeMode;
+  authorizedModeCeiling: ProviderRuntimeMode;
+  checkoutPath?: string | null;
+  targetInstanceId?: string | null;
+  timeoutMs: number;
+  pushPolicy: AutomationPushPolicy;
+  enabled: boolean;
+  pausedReason?: string | null;
+  consecutiveFailures: number;
+  revision: number;
+  createdByInstanceId?: string | null;
+  createdAt: number;
+  updatedAt: number;
+  lastRunAt?: number | null;
+  archivedAt?: number | null;
+}
+
+export interface AutomationRunConfigSnapshot {
+  provider?: ProviderKind | null;
+  model?: string | null;
+  modelOptions?: ProviderModelOptions | null;
+  runtimeMode: ProviderRuntimeMode;
+  checkoutPath?: string | null;
+  workstreamId?: string | null;
+  timeoutMs: number;
+  pushPolicy: AutomationPushPolicy;
+  prompt?: string;
+}
+
+export interface AutomationRun {
+  id: string;
+  automationId: string;
+  instanceId?: string | null;
+  trigger: AutomationRunTrigger;
+  status: AutomationRunStatus;
+  outcome?: AutomationRunOutcome | null;
+  headline?: string | null;
+  artifactId?: string | null;
+  surfacedAt?: number | null;
+  configSnapshot?: AutomationRunConfigSnapshot | null;
+  scheduledFor: number;
+  startedAt?: number | null;
+  endedAt?: number | null;
+  error?: string | null;
+  createdAt: number;
+}
+
+export interface AutomationSummary extends Automation {
+  projectName?: string;
+  projectSlug?: string;
+  latestRun?: AutomationRun | null;
+  activeRunCount: number;
+}
+
+/** Payload of a `system_event` with `event: "automation_created"`. */
+export interface AutomationEventReference {
+  automationId: string;
+  name: string;
+  kind: AutomationKind;
+  scheduleSummary: string;
+  nextRunAt: number | null;
+  runtimeMode: ProviderRuntimeMode;
+  checkoutPath?: string | null;
+}
+
+export interface AutomationDailyBudgetStatus {
+  used: number;
+  limit: number;
+  exhausted: boolean;
+  resetsAt: number;
 }

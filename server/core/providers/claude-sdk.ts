@@ -434,6 +434,9 @@ const READ_ONLY_DISALLOWED_TOOLS = [
   "mcp__relay__delegate_task",
   "mcp__relay__chat_send",
   "mcp__relay__chat_create",
+  "mcp__relay__automation_create",
+  "mcp__relay__automation_update",
+  "mcp__relay__automation_report",
 ];
 
 // =============================================================================

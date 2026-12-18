@@ -11,6 +11,7 @@ import { CompactBoundary } from "@/components/chat/compact-boundary";
 import { ModelSwitchDivider } from "@/components/chat/model-switch-divider";
 import { HtmlRenderCard } from "@/components/chat/html-render-card";
 import { ArtifactCard } from "@/components/artifacts/artifact-card";
+import { AutomationCreatedCard } from "@/components/automations/automation-created-card";
 import { UiRenderCard } from "@/components/chat/ui-render/ui-render-card";
 import { LiveStatusStrip } from "@/components/chat/live-status-strip";
 import { ResponseDivider } from "@/components/chat/response-divider";
@@ -527,6 +528,8 @@ export function MessageList({
         return <UiRenderCard instanceId={instanceId} view={row.view} />;
       case "artifact":
         return <ArtifactCard artifact={row.artifact} />;
+      case "automation-created":
+        return <AutomationCreatedCard automation={row.automation} />;
       case "thinking-block":
         return <ThinkingBlock text={row.text} />;
       case "agent-card": {

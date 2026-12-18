@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
-import { ChevronRight, Plus } from "lucide-react";
+import { ChevronRight, Clock, Plus } from "lucide-react";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { ProjectAvatar } from "@/components/ui/project-avatar";
 import { SidebarToggle } from "@/components/ui/view-header";
@@ -201,13 +201,22 @@ export function MobileHome({
               <h2 id="home-projects" className="text-[0.875rem] font-semibold text-text-bright">
                 Projects
               </h2>
-              <button
-                type="button"
-                onClick={() => setAddProjectOpen(true)}
-                className="min-h-10 rounded-lg px-2 text-[0.6875rem] font-medium text-muted hover:bg-surface-hover"
-              >
-                Add project
-              </button>
+              <div className="flex items-center gap-1">
+                <Link
+                  to="/automations"
+                  className="inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-[0.6875rem] font-medium text-muted hover:bg-surface-hover hover:text-text"
+                >
+                  <Clock size={12} />
+                  Automations
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setAddProjectOpen(true)}
+                  className="min-h-10 rounded-lg px-2 text-[0.6875rem] font-medium text-muted hover:bg-surface-hover"
+                >
+                  Add project
+                </button>
+              </div>
             </div>
             {/* Projects are reachable from the sidebar too, so Home keeps them
                 to a scrollable strip of avatars rather than a second list. */}

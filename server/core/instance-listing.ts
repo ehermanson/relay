@@ -1,4 +1,5 @@
 import {
+  getAutomationFromRuntimePayload,
   getDelegationFromRuntimePayload,
   getAsideSessionFromRuntimePayload,
   getReviewSessionFromRuntimePayload,
@@ -186,6 +187,7 @@ export function summaryFromManagedRow(
     review: getReviewSessionFromRuntimePayload(runtimePayload),
     aside: getAsideSessionFromRuntimePayload(runtimePayload),
     delegation: getDelegationFromRuntimePayload(runtimePayload),
+    automation: getAutomationFromRuntimePayload(runtimePayload),
   };
 }
 

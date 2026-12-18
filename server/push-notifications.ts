@@ -76,6 +76,8 @@ export class PushNotifications {
     }
 
     manager.on("instance:user", (id: string, message: UserMessage) => {
+      if (manager.isAutomationTurnActive?.(id)?.kind === "project") return;
+      if (manager.automationManager?.isPushMutedForInstance?.(id)) return;
       if (!message.internal && !message.queued && !manager.getInstance(id)?.external)
         this.awaiting.add(id);
     });
@@ -89,6 +91,7 @@ export class PushNotifications {
       if (instance.external) return;
       if (instance.status === "stopped") this.awaiting.delete(id);
       if (attention && attention !== previous?.attention) {
+        if (manager.automationManager?.isPushMutedForInstance?.(id)) return;
         void this.notify(
           instance,
           "Needs input",
@@ -170,17 +173,37 @@ export class PushNotifications {
     renameSync(temporary, this.path);
   }
 
+  async notifyAutomation(event: {
+    title: string;
+    body: string;
+    url: string;
+    tag: string;
+    instanceId?: string;
+  }): Promise<void> {
+    await this.deliverNotification(event.title, event.body, event.url, event.tag, event.instanceId);
+  }
+
   private async notify(
     instance: InstanceInfo,
     title: string,
     body: string,
     tag: string,
   ): Promise<void> {
-    const payload = JSON.stringify({ title, body, url: chatPath(instance), tag });
+    await this.deliverNotification(title, body, chatPath(instance), tag, instance.id);
+  }
+
+  private async deliverNotification(
+    title: string,
+    body: string,
+    url: string,
+    tag: string,
+    instanceId?: string,
+  ): Promise<void> {
+    const payload = JSON.stringify({ title, body, url, tag });
     for (const entry of this.state.subscriptions) {
       const presence = this.presence.get(entry.subscription.endpoint);
       if (
-        (presence?.instanceId === "*" || presence?.instanceId === instance.id) &&
+        (presence?.instanceId === "*" || (instanceId && presence?.instanceId === instanceId)) &&
         presence.expiresAt > Date.now()
       )
         continue;

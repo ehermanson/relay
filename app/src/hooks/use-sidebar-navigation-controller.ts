@@ -8,6 +8,7 @@ import { getInstanceProjectRouteId, getProjectName } from "@/lib/project-route";
 import { useActiveAccount } from "@/hooks/use-active-account";
 import { useProjectNavigationModel } from "@/hooks/use-project-navigation-model";
 import { findDelegationRoot, isDelegatedChildInstance } from "@/lib/delegation";
+import { isUnsurfacedAutomationRun } from "@/lib/automations";
 import type { InstanceInfo, Project } from "@shared/types";
 
 export interface SidebarNavigationEntry {
@@ -48,11 +49,12 @@ export function useSidebarNavigationController() {
     const currentIds = new Set(instances.map((instance) => instance.id));
     if (pendingCreate.current && prevInstanceIds.current.size > 0) {
       for (const instance of instances) {
-        // An agent's delegated child appearing meanwhile is not the user's new chat.
+        // An agent's delegated child or background automation run appearing meanwhile is not the user's new chat.
         if (
           !prevInstanceIds.current.has(instance.id) &&
           !instance.external &&
-          !isDelegatedChildInstance(instance)
+          !isDelegatedChildInstance(instance) &&
+          !instance.automation
         ) {
           pendingCreate.current = false;
           // A chat started inside a Workstream became a member on the server.
@@ -80,7 +82,9 @@ export function useSidebarNavigationController() {
         name: project?.name ?? getProjectName(dir),
         groupInstances,
         iconPath: projectIcons[dir],
-        hasActivity: groupInstances.some((instance) => instance.status === "processing"),
+        hasActivity: groupInstances.some(
+          (instance) => instance.status === "processing" && !isUnsurfacedAutomationRun(instance),
+        ),
         isActiveProject: currentProjectId === projectId,
         loading: project?.id ? (navigation.chatsLoadingByProjectId[project.id] ?? false) : false,
       };

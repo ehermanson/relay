@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { InstanceInfo } from "@shared/types";
 import { useWSState } from "@/context/websocket-context";
 import { getDesktop } from "@/lib/desktop";
+import { isUnsurfacedAutomationRun } from "@/lib/automations";
 import { getInstanceChatRoute } from "@/lib/project-route";
 
 const needsInput = (instance: InstanceInfo) =>
@@ -27,7 +28,9 @@ export function useDesktopAttention() {
     const freshConnection = connection.current !== connectionId;
     connection.current = connectionId;
     const attention = instances.filter(
-      (instance) => needsInput(instance) || instance.status === "error",
+      (instance) =>
+        !isUnsurfacedAutomationRun(instance) &&
+        (needsInput(instance) || instance.status === "error"),
     ).length;
     if (badge.current !== attention) {
       badge.current = attention;
@@ -64,6 +67,7 @@ export function useDesktopAttention() {
         (instance.status === "idle" || instance.status === "error") &&
         !needsInput(instance) &&
         !instance.external;
+      if (isUnsurfacedAutomationRun(instance) && !input) continue;
       if (!input && !completed) continue;
       const route = getInstanceChatRoute(instance);
       const path = route.to.replace(/\$(\w+)/g, (_, key: string) =>

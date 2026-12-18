@@ -1,5 +1,6 @@
 import {
   getAsideSessionFromRuntimePayload,
+  getAutomationFromRuntimePayload,
   getSessionContextFromRuntimePayload,
   hasSessionBootstrapBlock,
 } from "#core/session-context.js";
@@ -135,6 +136,7 @@ export function buildManagedRestoreState(options: {
     sessionContext,
     review,
     aside: getAsideSessionFromRuntimePayload(runtimePayload),
+    automation: getAutomationFromRuntimePayload(runtimePayload),
   };
   return {
     info,

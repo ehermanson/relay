@@ -47,6 +47,7 @@ import { registerSpinOffRoutes } from "#server/routes/spin-offs.js";
 import { registerSystemUpdateRoutes } from "#server/routes/system-update.js";
 import { registerWorkstreamRoutes } from "#server/routes/workstreams.js";
 import { registerArtifactRoutes } from "#server/routes/artifacts.js";
+import { registerAutomationRoutes } from "#server/routes/automations.js";
 import type { AppEnv, HttpDeps } from "#server/route-types.js";
 import { UpdateManager, type UpdateService } from "#server/update-manager.js";
 
@@ -75,6 +76,7 @@ interface RequestHandlerOverrides {
   openNativePath?: (request: NativeOpenRequest) => Promise<void>;
   updateManager?: UpdateService;
   pushNotifications?: import("#server/push-notifications.js").PushNotifications;
+  automationManager?: import("#core/automation-manager.js").AutomationManager;
 }
 
 function createGitRepoLister() {
@@ -269,6 +271,7 @@ export function createRequestHandler(
     config,
     auth,
     instanceManager,
+    automationManager: overrides.automationManager,
     startedAt,
     packageVersion,
     selfGitInfo,
@@ -314,6 +317,7 @@ export function createRequestHandler(
   registerSystemUpdateRoutes(app, deps);
   registerWorkstreamRoutes(app, deps);
   registerArtifactRoutes(app, deps);
+  registerAutomationRoutes(app, deps);
   registerMcpRoutes(app, deps);
   registerUiRoutes(app, deps);
 

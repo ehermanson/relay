@@ -224,6 +224,9 @@ import type {
   EditToolInput,
   AgentInfo,
   AgentUpdateMessage,
+  AutomationEventReference,
+  AutomationKind,
+  ChatAutomation,
   ChatDelegation,
 } from "#core/types.js";
 import {
@@ -269,6 +272,7 @@ import {
   withRelayBootstrapBlock,
   withoutRelayBootstrapBlock,
   CUSTOM_INSTRUCTIONS_BLOCK_KIND,
+  getAutomationFromRuntimePayload,
   getDelegationFromRuntimePayload,
   getSessionContextFromRuntimePayload,
   hasSessionBootstrapBlock,
@@ -606,6 +610,19 @@ export interface InstanceManagerEvents {
   "tasks:changed": [projectId: string];
   /** An artifact was written or moved; clients refetch artifact queries. */
   "artifacts:changed": [artifactId: string];
+  /** Automations or runs changed; clients refetch automation queries. */
+  "automations:changed": [automationId?: string, runId?: string];
+  "automation:turn_end": [
+    instanceId: string,
+    runId: string,
+    outcome: { aborted?: boolean; error?: string; lastText?: string },
+  ];
+  "automation:human_message": [instanceId: string];
+  "automation:chat_pinned": [instanceId: string];
+  "automation:chat_removed": [
+    instanceId: string,
+    options: { purged: boolean; preSendCleanup?: boolean },
+  ];
   "provider_global_state:updated": [
     provider: import("#core/types.js").ProviderKind,
     state: import("#core/types.js").ProviderGlobalState,
@@ -1794,6 +1811,21 @@ export class InstanceManager extends EventEmitter {
     string,
     Set<(task: DelegatedTaskRecord) => void>
   >();
+  /** Active automation-owned turn per chat; cleared only when the turn authoritatively ends. */
+  private readonly activeAutomationTurns = new Map<
+    string,
+    {
+      runId: string;
+      automationId: string;
+      kind: AutomationKind;
+      cancelling?: boolean;
+      lastProviderError?: string;
+    }
+  >();
+  /** Optional runtime hooks wired by AutomationManager for quiescence/update safety. */
+  private automationPendingProvider: (() => number) | null = null;
+  private automationHoldHandler: ((hold: boolean) => void) | null = null;
+  private _automationManager: import("#core/automation-manager.js").AutomationManager | null = null;
   /** `waitForChatTurn` callers; see `addChatTurnWaiter`. */
   private readonly chatTurnWaiters = new Set<(id: string) => void>();
   /** `<chatId>:<viewId>` while an answer to that view is being sent. */
@@ -2660,6 +2692,57 @@ export class InstanceManager extends EventEmitter {
           artifacts: this.artifacts.listForChat(callerId, scope),
           ...(workstream ? { workstream: { id: workstream.id, name: workstream.name } } : {}),
         };
+      },
+      getActiveAutomationTurn: (instanceId) => this.isAutomationTurnActive(instanceId),
+      listAutomations: (filter) => this._automationManager?.listAutomations(filter) ?? [],
+      createAutomation: async (callerId, input) => {
+        if (!this._automationManager) {
+          throw new McpToolError("unavailable", "Automations are not enabled on this server.");
+        }
+        const caller = this.instances.get(callerId);
+        if (!caller) throw new McpToolError("caller_not_found", "Calling chat no longer exists.");
+        return this._automationManager.createAutomation(input, {
+          source: "agent",
+          accountId: this.normalizedAccountId(caller.info),
+          callerInstanceId: callerId,
+          callerProjectId: caller.info.projectId,
+          callerMode: caller.info.runtimeMode ?? this.baseConfig.defaultRuntimeMode,
+        });
+      },
+      updateAutomation: async (callerId, id, patch, options) => {
+        if (!this._automationManager) {
+          throw new McpToolError("unavailable", "Automations are not enabled on this server.");
+        }
+        const caller = this.instances.get(callerId);
+        if (!caller) throw new McpToolError("caller_not_found", "Calling chat no longer exists.");
+        return this._automationManager.updateAutomation(id, patch, {
+          source: "agent",
+          accountId: this.normalizedAccountId(caller.info),
+          callerInstanceId: callerId,
+          callerProjectId: caller.info.projectId,
+          callerMode: caller.info.runtimeMode ?? this.baseConfig.defaultRuntimeMode,
+          selfPause: options?.selfPause === true,
+        });
+      },
+      deleteAutomation: async (callerId, id) => {
+        if (!this._automationManager) {
+          throw new McpToolError("unavailable", "Automations are not enabled on this server.");
+        }
+        const caller = this.instances.get(callerId);
+        if (!caller) throw new McpToolError("caller_not_found", "Calling chat no longer exists.");
+        return this._automationManager.deleteAutomation(id, {
+          source: "agent",
+          accountId: this.normalizedAccountId(caller.info),
+          callerInstanceId: callerId,
+          callerProjectId: caller.info.projectId,
+          callerMode: caller.info.runtimeMode ?? this.baseConfig.defaultRuntimeMode,
+        });
+      },
+      reportAutomationOutcome: (callerId, input) => {
+        if (!this._automationManager) {
+          throw new McpToolError("unavailable", "Automations are not enabled on this server.");
+        }
+        return this._automationManager.recordAgentReport(callerId, input);
       },
     };
   }
@@ -3672,9 +3755,536 @@ export class InstanceManager extends EventEmitter {
     };
   }
 
+  private withAutomationState(
+    automation: ChatAutomation | undefined,
+    fallbackCreatedAt?: number,
+  ): ChatAutomation | undefined {
+    if (!automation) return undefined;
+    const lineage: ChatAutomation = {
+      automationId: automation.automationId,
+      runId: automation.runId,
+      ...(typeof automation.surfacedAt === "number" ? { surfacedAt: automation.surfacedAt } : {}),
+      ...(automation.humanInteracted ? { humanInteracted: true } : {}),
+    };
+    try {
+      const run = this.db.getAutomationRun(automation.runId);
+      const auto = this.db.getAutomation(automation.automationId, { includeArchived: true });
+      if (!run) {
+        // If 90-day run-history pruning removed the run row, fail visible so
+        // previously surfaced/human-used Chats never vanish from the Inbox.
+        return {
+          ...lineage,
+          ...(auto?.name ? { automationName: auto.name } : {}),
+          surfacedAt: lineage.surfacedAt ?? fallbackCreatedAt ?? 1,
+        };
+      }
+      const surfacedAt = typeof run.surfacedAt === "number" ? run.surfacedAt : lineage.surfacedAt;
+      return {
+        automationId: lineage.automationId,
+        runId: lineage.runId,
+        ...(auto?.name ? { automationName: auto.name } : {}),
+        runStatus: run.status,
+        ...(run.outcome !== undefined ? { outcome: run.outcome } : {}),
+        ...(run.headline ? { headline: run.headline } : {}),
+        ...(typeof surfacedAt === "number" ? { surfacedAt } : {}),
+        ...(lineage.humanInteracted ? { humanInteracted: true } : {}),
+      };
+    } catch {
+      return {
+        ...lineage,
+        surfacedAt: lineage.surfacedAt ?? fallbackCreatedAt ?? 1,
+      };
+    }
+  }
+
   private withSummaryTaskState(info: InstanceInfo): InstanceInfo {
     if (info.delegation) info.delegation = this.withDelegatedTaskState(info.delegation);
+    if (info.automation) {
+      info.automation = this.withAutomationState(info.automation, info.createdAt);
+    }
     return info;
+  }
+
+  // ===========================================================================
+  // Automation execution contract
+  // ===========================================================================
+
+  setAutomationManager(
+    manager: import("#core/automation-manager.js").AutomationManager | null,
+  ): void {
+    this._automationManager = manager;
+  }
+
+  get automationManager(): import("#core/automation-manager.js").AutomationManager | null {
+    return this._automationManager;
+  }
+
+  setAutomationRuntimeHooks(
+    hooks: {
+      getPendingAdmissions: () => number;
+      setHold: (hold: boolean) => void;
+    } | null,
+  ): void {
+    this.automationPendingProvider = hooks?.getPendingAdmissions ?? null;
+    this.automationHoldHandler = hooks?.setHold ?? null;
+  }
+
+  isAutomationTurnActive(
+    instanceId: string,
+  ): { runId: string; automationId: string; kind: AutomationKind } | null {
+    return this.activeAutomationTurns.get(instanceId) ?? null;
+  }
+
+  /** Re-hydrate `info.automation` from DB, persist durable promotion, and broadcast status. */
+  syncAutomationChatState(instanceId: string): void {
+    const instance = this.instances.get(instanceId);
+    if (!instance || !instance.info.automation) return;
+    const prevSurfaced = instance.info.automation.surfacedAt;
+    instance.info.automation = this.withAutomationState(
+      instance.info.automation,
+      instance.info.createdAt,
+    );
+    if (instance.info.automation?.surfacedAt !== prevSurfaced) {
+      this.dbSave(instance);
+    }
+    this.emitInstanceStatus(instance);
+  }
+
+  /** Broadcast a lightweight invalidation when automations or runs change. */
+  notifyAutomationsChanged(automationId?: string, runId?: string): void {
+    this.emit("automations:changed", automationId, runId);
+  }
+
+  /** Emit a durable replayable card in `instanceId` announcing a created automation. */
+  emitAutomationCreatedEvent(instanceId: string, reference: AutomationEventReference): void {
+    const instance = this.instances.get(instanceId);
+    if (!instance) return;
+    const message: SystemEventMessage = {
+      type: "system_event",
+      event: "automation_created",
+      instanceId,
+      payload: { ...reference },
+    };
+    this.pushHistory(instance, message);
+    this.db.insertSessionEvent(
+      instanceId,
+      Date.now(),
+      "automation_created",
+      JSON.stringify(reference),
+    );
+    this.emit("instance:system_event", instanceId, message);
+  }
+
+  /**
+   * Authoritative fresh-chat execution for a standing Automation run.
+   * Caller must have already validated account, project, checkout, and login.
+   */
+  async startAutomationFreshRun(params: {
+    runId: string;
+    automationId: string;
+    automationName: string;
+    accountId: string;
+    projectId: string;
+    workingDirectory: string;
+    workstreamId?: string;
+    provider?: ProviderKind;
+    model?: string;
+    modelOptions?: ProviderModelOptions;
+    runtimeMode: ProviderRuntimeMode;
+    name: string;
+    promptText: string;
+    /**
+     * Called synchronously right after Chat creation and before async dispatch
+     * (including git baseline capture). Return false to abort before sending.
+     */
+    onChatCreated: (chatId: string) => boolean;
+  }): Promise<InstanceInfo> {
+    if (typeof params.onChatCreated !== "function") {
+      throw new Error("Execution contract violation: onChatCreated callback is required.");
+    }
+    if (!this.acceptingMessages) {
+      throw new Error("Relay is restarting; retry after it reconnects");
+    }
+    const chat = this.createInstance({
+      provider: params.provider,
+      model: params.model,
+      modelOptions: params.modelOptions,
+      runtimeMode: params.runtimeMode,
+      workingDirectory: params.workingDirectory,
+      accountId: params.accountId,
+      name: params.name,
+      ...(params.workstreamId ? { workstreamId: params.workstreamId } : {}),
+      automation: {
+        automationId: params.automationId,
+        runId: params.runId,
+        automationName: params.automationName,
+        runStatus: "running",
+      },
+    });
+    this.activeAutomationTurns.set(chat.id, {
+      runId: params.runId,
+      automationId: params.automationId,
+      kind: "project",
+    });
+    if (!params.onChatCreated(chat.id)) {
+      this.activeAutomationTurns.delete(chat.id);
+      this.removeInstance(chat.id, { purge: true });
+      throw new Error("Automation run was cancelled before dispatch.");
+    }
+    try {
+      await this.enqueueInstanceMutation(chat.id, async (instance) => {
+        if (!this.acceptingMessages) {
+          throw new Error("Relay is restarting; retry after it reconnects");
+        }
+        const liveTurn = this.activeAutomationTurns.get(chat.id);
+        if (!liveTurn || liveTurn.runId !== params.runId || liveTurn.cancelling) {
+          throw new Error("Automation run was cancelled before dispatch.");
+        }
+        await this.dispatchUserMessageLocked(
+          chat.id,
+          instance,
+          params.promptText,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          params.runId,
+        );
+      });
+    } catch (err) {
+      this.activeAutomationTurns.delete(chat.id);
+      // Pre-send cancellation/failure: never leak a fresh Chat process slot that
+      // never dispatched its first prompt (and thus may never receive a sessionId).
+      this.disposeUntouchedAutomationChat(chat.id, params.runId);
+      throw err;
+    }
+    return this.getInstance(chat.id) ?? chat;
+  }
+
+  /**
+   * Authoritative one-shot follow-up dispatch into an existing chat.
+   * Validates eligibility + process capacity, invokes `onBeforeSend` to durably
+   * claim `running` BEFORE provider I/O, then dispatches under the per-chat lock.
+   */
+  async dispatchAutomationFollowup(params: {
+    runId: string;
+    automationId: string;
+    targetInstanceId: string;
+    accountId: string;
+    projectId: string;
+    authorizedModeCeiling: ProviderRuntimeMode;
+    promptText: string;
+    /** Atomically claim the queued run as `running` before provider I/O. */
+    onBeforeSend: () => boolean;
+  }): Promise<
+    | { ok: true }
+    | {
+        ok: false;
+        code:
+          | "not_found"
+          | "not_sendable"
+          | "needs_input"
+          | "busy"
+          | "mode_escalation_denied"
+          | "capacity"
+          | "restarting"
+          | "claim_failed";
+        message: string;
+        dispatched?: boolean;
+      }
+  > {
+    if (typeof params.onBeforeSend !== "function") {
+      throw new Error("Execution contract violation: onBeforeSend callback is required.");
+    }
+    if (!this.acceptingMessages) {
+      return { ok: false, code: "restarting", message: "Relay is restarting." };
+    }
+    if (!this.instances.has(params.targetInstanceId)) {
+      return { ok: false, code: "not_found", message: "Target chat no longer exists." };
+    }
+    return this.enqueueInstanceMutation(params.targetInstanceId, async (target) => {
+      if (!this.acceptingMessages) {
+        return { ok: false as const, code: "restarting" as const, message: "Relay is restarting." };
+      }
+      if (target.info.external) {
+        return {
+          ok: false as const,
+          code: "not_sendable" as const,
+          message: "Target chat is an unmanaged external session.",
+        };
+      }
+      if (target.info.aside || target.info.review || target.info.delegation) {
+        return {
+          ok: false as const,
+          code: "not_sendable" as const,
+          message: "Scheduled follow-ups cannot target aside, review, or delegated chats.",
+        };
+      }
+      if (
+        this.normalizedAccountId(target.info) !== params.accountId ||
+        target.info.projectId !== params.projectId
+      ) {
+        return {
+          ok: false as const,
+          code: "not_sendable" as const,
+          message: "Target chat no longer matches the automation's account or project.",
+        };
+      }
+      if (!this.isChatWritable(target)) {
+        return {
+          ok: false as const,
+          code: "not_sendable" as const,
+          message: "Target chat is read-only: its working directory no longer exists.",
+        };
+      }
+      if (this.isChatDone(target)) {
+        return {
+          ok: false as const,
+          code: "not_sendable" as const,
+          message: "Target chat is marked done.",
+        };
+      }
+      if (target.info.pendingPermission || target.info.pendingTool || target.info.pendingPlan) {
+        return {
+          ok: false as const,
+          code: "needs_input" as const,
+          message: "Target chat is waiting on user input.",
+        };
+      }
+      if (target.process?.isProcessing || target.pendingMessages?.length) {
+        return {
+          ok: false as const,
+          code: "busy" as const,
+          message: "Target chat is currently mid-turn.",
+        };
+      }
+      const targetMode = target.info.runtimeMode ?? this.baseConfig.defaultRuntimeMode;
+      if (targetMode === "plan") {
+        return {
+          ok: false as const,
+          code: "not_sendable" as const,
+          message: "Target chat is currently in plan mode.",
+        };
+      }
+      if (exceedsRuntimeModeCeiling(params.authorizedModeCeiling, targetMode)) {
+        return {
+          ok: false as const,
+          code: "mode_escalation_denied" as const,
+          message: `Target chat mode (${targetMode}) exceeds authorized ceiling (${params.authorizedModeCeiling}).`,
+        };
+      }
+      // Check managed process capacity BEFORE durable claim when booting a stopped target.
+      if (!target.process) {
+        try {
+          this.assertProcessCapacity();
+        } catch (err) {
+          if (err instanceof MaxProcessesError) {
+            return {
+              ok: false as const,
+              code: "capacity" as const,
+              message: "Relay is at its concurrent-chat limit.",
+            };
+          }
+          throw err;
+        }
+      }
+      // Durably claim `running` with `instanceId` BEFORE any provider I/O (at-most-once).
+      if (!params.onBeforeSend()) {
+        return {
+          ok: false as const,
+          code: "claim_failed" as const,
+          message: "Follow-up run was already claimed or cancelled.",
+        };
+      }
+      this.activeAutomationTurns.set(params.targetInstanceId, {
+        runId: params.runId,
+        automationId: params.automationId,
+        kind: "followup",
+      });
+      try {
+        await this.dispatchUserMessageLocked(
+          params.targetInstanceId,
+          target,
+          params.promptText,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          params.runId,
+        );
+        return { ok: true as const };
+      } catch (err) {
+        this.activeAutomationTurns.delete(params.targetInstanceId);
+        if (err instanceof MaxProcessesError) {
+          return {
+            ok: false as const,
+            code: "capacity" as const,
+            message: "Relay is at its concurrent-chat limit.",
+          };
+        }
+        throw err;
+      }
+    });
+  }
+
+  /**
+   * Cancel an automation-owned turn only if that exact `runId` still owns it.
+   * Marks `cancelling` so MCP restrictions stay enforced until the turn
+   * authoritatively terminates (turn-end / exit / stop).
+   */
+  async cancelAutomationTurn(instanceId: string, runId: string): Promise<boolean> {
+    const active = this.activeAutomationTurns.get(instanceId);
+    if (!active || active.runId !== runId) return false;
+    active.cancelling = true;
+    return this.enqueueInstanceMutation(instanceId, async (instance) => {
+      const liveActive = this.activeAutomationTurns.get(instanceId);
+      if (!liveActive || liveActive.runId !== runId) return false;
+      liveActive.cancelling = true;
+      if (instance.process && !instance.info.external) {
+        instance.cancelledByUser = true;
+        try {
+          instance.process.interrupt();
+        } catch {
+          // best-effort
+        }
+      } else {
+        this.completeActiveAutomationTurn(instance, { aborted: true });
+      }
+      return true;
+    }).catch(() => false);
+  }
+
+  /**
+   * Release an idle fresh project-automation run's provider process so slots
+   * never leak. Never stops user follow-up chats or human-interacted runs.
+   */
+  releaseIdleAutomationProcess(instanceId: string, expectedRunId?: string): boolean {
+    const instance = this.instances.get(instanceId);
+    if (!instance || instance.info.external || !instance.process) return false;
+    if (!instance.info.automation) return false;
+    if (expectedRunId && instance.info.automation.runId !== expectedRunId) return false;
+    if (
+      instance.process.isProcessing ||
+      instance.info.pendingPermission ||
+      instance.info.pendingTool ||
+      instance.info.pendingPlan ||
+      instance.pendingMessages?.length ||
+      this.activeAutomationTurns.has(instanceId)
+    ) {
+      return false;
+    }
+    if (this.hasHumanMessageInChat(instanceId)) return false;
+    if (!instance.sessionId) return false;
+    return this.stopInstance(instanceId);
+  }
+
+  /**
+   * Dispose of a newly created, untouched fresh-run Chat whose first provider
+   * prompt was never dispatched (e.g. cancelled during git baseline capture).
+   * Verifies run ownership, zero history, and no human interaction; never
+   * applies to follow-up Chats.
+   */
+  disposeUntouchedAutomationChat(instanceId: string, expectedRunId: string): boolean {
+    const instance = this.instances.get(instanceId);
+    if (!instance || instance.info.external) return false;
+    if (!instance.info.automation || instance.info.automation.runId !== expectedRunId) return false;
+    if (
+      instance.info.automation.humanInteracted ||
+      instance.history.length > 0 ||
+      instance.process?.isProcessing
+    ) {
+      return false;
+    }
+    return this.removeInstance(instanceId, { purge: true, preSendCleanup: true });
+  }
+
+  /**
+   * Whether a human has sent any message in this chat.
+   * Uses persisted `humanInteracted` plus message authorship (`author.kind !== "agent"`).
+   * For unhydrated restored quiet-run chats, requires an inspectable transcript
+   * on disk and fails closed if the transcript is missing or unreadable.
+   */
+  hasHumanMessageInChat(instanceId: string): boolean {
+    const instance = this.instances.get(instanceId);
+    if (!instance) return false;
+    if (instance.info.automation?.humanInteracted) return true;
+    if (instance.info.transcriptMissing) return true;
+    if (!instance.hydrated) {
+      const transcriptPath =
+        instance.jsonlPath ??
+        instance.providerBinding?.transcriptPath ??
+        instance.externalState?.jsonlPath;
+      if (!transcriptPath || !existsSync(transcriptPath)) {
+        return true; // Transcript unavailable — fail closed before destructive cleanup
+      }
+      try {
+        this.hydrateInstance(instanceId, instance);
+      } catch {
+        return true; // fail closed if transcript cannot be inspected
+      }
+      if (!instance.hydrated || instance.info.transcriptMissing) return true;
+    }
+    return instance.history.some(
+      (entry) =>
+        entry.message.type === "user" &&
+        !entry.message.internal &&
+        entry.message.author?.kind !== "agent" &&
+        parseRelayAgentMessage(entry.message.text) === null,
+    );
+  }
+
+  /** Fail closed on DB errors so retention never deletes artifact-bearing chats. */
+  hasChatArtifacts(instanceId: string): boolean {
+    try {
+      return this.db.listArtifactsByInstances([instanceId]).length > 0;
+    } catch {
+      return true;
+    }
+  }
+
+  /** Whether this chat owns attached reviews, asides, or delegated children. */
+  hasDependentChats(instanceId: string): boolean {
+    const instance = this.instances.get(instanceId);
+    if (!instance) return false;
+    if (this.getAttachedReviewIds(instance.info).length > 0) return true;
+    for (const candidate of this.instances.values()) {
+      if (candidate.info.aside?.sourceInstanceId === instanceId) return true;
+    }
+    try {
+      if (this.db.listDelegatedTasksForParent(instanceId).length > 0) return true;
+    } catch {
+      return true;
+    }
+    return false;
+  }
+
+  /** Check whether this chat's provider login is configured in `accountId`. */
+  isProviderAvailableInAccount(provider: ProviderKind, accountId: string): boolean {
+    if (!this.isProviderAvailable(provider)) return false;
+    return this.accounts.resolveLogin(accountId, provider).available;
+  }
+
+  /** Validate whether `accountId` is a known account (default or stored). */
+  hasAccount(accountId: string): boolean {
+    if (accountId === DEFAULT_ACCOUNT_ID) return true;
+    return this.accounts.list().some((account) => account.id === accountId);
+  }
+
+  private completeActiveAutomationTurn(
+    instance: Instance,
+    outcome: { aborted?: boolean; error?: string },
+  ): void {
+    const active = this.activeAutomationTurns.get(instance.info.id);
+    if (!active) return;
+    this.activeAutomationTurns.delete(instance.info.id);
+    const lastText = lastAssistantText(instance.history);
+    const aborted = Boolean(outcome.aborted || active.cancelling);
+    const error = aborted ? undefined : (outcome.error ?? active.lastProviderError);
+    this.emit("automation:turn_end", instance.info.id, active.runId, {
+      aborted,
+      ...(error ? { error } : {}),
+      lastText,
+    });
   }
 
   /**
@@ -4414,6 +5024,8 @@ export class InstanceManager extends EventEmitter {
     accountId?: string;
     /** Set when another chat delegates this one (`delegate_task`). */
     delegation?: ChatDelegation;
+    /** Set when this chat was created by an Automation run. */
+    automation?: ChatAutomation;
     /** Start the chat inside this Workstream (ignored when it doesn't exist). */
     workstreamId?: string;
   }): InstanceInfo {
@@ -4601,6 +5213,15 @@ export class InstanceManager extends EventEmitter {
         aside: options.aside,
       };
     }
+    if (options?.automation) {
+      providerBinding.runtimePayload = {
+        ...providerBinding.runtimePayload,
+        automation: {
+          automationId: options.automation.automationId,
+          runId: options.automation.runId,
+        },
+      };
+    }
 
     // Resolve name: explicit > title recorded in the transcript > auto-title from first message
     let name = options?.name || "";
@@ -4641,6 +5262,7 @@ export class InstanceManager extends EventEmitter {
         ? { ...options.delegation, taskStatus: "running" }
         : undefined,
       aside: options?.aside,
+      automation: options?.automation,
     };
 
     const dirBasename = workingDirectory.split("/").pop() || "";
@@ -4774,7 +5396,7 @@ export class InstanceManager extends EventEmitter {
     }
   }
 
-  removeInstance(id: string, options?: { purge?: boolean }): boolean {
+  removeInstance(id: string, options?: { purge?: boolean; preSendCleanup?: boolean }): boolean {
     const instance = this.instances.get(id);
     if (!instance) return false;
     const purge = options?.purge === true;
@@ -4824,6 +5446,7 @@ export class InstanceManager extends EventEmitter {
     this.staleCounts.delete(id);
     this.fileStatsDebouncer.cancel(id);
     this.orchestrationCredentials.revoke(id);
+    this.activeAutomationTurns.delete(id);
 
     instance.info.status = "stopped";
 
@@ -4851,6 +5474,10 @@ export class InstanceManager extends EventEmitter {
     this.baseConfig.logger.info(
       `[InstanceManager] ${purge ? "Purged" : "Removed"} instance "${instance.info.name}" (${id})`,
     );
+    this.emit("automation:chat_removed", id, {
+      purged: purge,
+      ...(options?.preSendCleanup ? { preSendCleanup: true } : {}),
+    });
     return true;
   }
 
@@ -4877,6 +5504,7 @@ export class InstanceManager extends EventEmitter {
 
     // Stopping a chat stops what it delegated, and a stopped child's task ends.
     // (Only a stop that stops something: a no-op stop must not cancel children.)
+    this.completeActiveAutomationTurn(instance, { aborted: true });
     this.cascadeDelegatedTasks(id, "the delegating chat was stopped");
     const ownTask = instance.info.delegation?.taskId;
     if (ownTask) {
@@ -5685,6 +6313,7 @@ export class InstanceManager extends EventEmitter {
     internal?: boolean,
     attachments?: string[],
     dequeuedIds?: string[],
+    expectedAutomationRunId?: string,
   ): Promise<InstanceInfo | undefined> {
     this.hydrateInstance(id, instance);
     this.assertChatWritable(instance);
@@ -5733,6 +6362,13 @@ export class InstanceManager extends EventEmitter {
     }
 
     // An agent note never names the chat; its first human turn does.
+    if (!internal && !isTaskWake && instance.info.automation) {
+      if (!instance.info.automation.humanInteracted) {
+        instance.info.automation = { ...instance.info.automation, humanInteracted: true };
+        this.dbSave(instance);
+      }
+      this.emit("automation:human_message", id);
+    }
     if (instance.autoTitle && !isTaskWake) {
       instance.info.name = generateTitle(text);
       instance.autoTitle = false;
@@ -5794,6 +6430,20 @@ export class InstanceManager extends EventEmitter {
       instance.turnWorktreeBaseline = null;
     } else if (instance.turnWorktreeBaseline === undefined) {
       await this.captureTurnBaseline(instance);
+    }
+    // P0: Recheck automation ownership, cancellation, and acceptingMessages AFTER
+    // the final async prep (git baseline capture), BEFORE emitting or sending!
+    if (expectedAutomationRunId) {
+      const liveTurn = this.activeAutomationTurns.get(id);
+      if (
+        !this.acceptingMessages ||
+        !liveTurn ||
+        liveTurn.runId !== expectedAutomationRunId ||
+        liveTurn.cancelling
+      ) {
+        this.completeActiveAutomationTurn(instance, { aborted: true });
+        throw new Error("Automation run was cancelled before dispatch.");
+      }
     }
     // A wake reports its tasks as they are now, not as they were when it was
     // built or queued: a child may have reopened (or ended again) since.
@@ -7904,7 +8554,8 @@ export class InstanceManager extends EventEmitter {
       if (
         wasProcessing &&
         !instance.info.external &&
-        !this.recentlyAutoContinued.has(instance.info.id)
+        !this.recentlyAutoContinued.has(instance.info.id) &&
+        !this.activeAutomationTurns.has(instance.info.id)
       ) {
         processingIds.push(instance.info.id);
       }
@@ -7990,7 +8641,8 @@ export class InstanceManager extends EventEmitter {
       if (
         wasProcessing &&
         !instance.info.external &&
-        !this.recentlyAutoContinued.has(instance.info.id)
+        !this.recentlyAutoContinued.has(instance.info.id) &&
+        !this.activeAutomationTurns.has(instance.info.id)
       ) {
         processingIds.push(instance.info.id);
       }
@@ -8053,6 +8705,8 @@ export class InstanceManager extends EventEmitter {
     }
     // Commands already admitted to a per-Chat queue must finish before an update.
     pendingCount += this.instanceMutationChains.size;
+    // Admitted/in-flight automation runs (not capacity-waiting jobs) count too.
+    pendingCount += this.automationPendingProvider?.() ?? 0;
     return { activeCount, pendingCount };
   }
 
@@ -8061,6 +8715,7 @@ export class InstanceManager extends EventEmitter {
     const { activeCount, pendingCount } = this.getRuntimeStatus();
     if (activeCount || pendingCount) return false;
     this.acceptingMessages = false;
+    this.automationHoldHandler?.(true);
     return true;
   }
 
@@ -11302,6 +11957,10 @@ export class InstanceManager extends EventEmitter {
     builtRestore.info.delegation = this.withDelegatedTaskState(
       getDelegationFromRuntimePayload(runtimePayload),
     );
+    builtRestore.info.automation = this.withAutomationState(
+      getAutomationFromRuntimePayload(runtimePayload),
+      builtRestore.info.createdAt,
+    );
     // Rows written before accounts carried an id: the bound login names it.
     // The derived id is persisted below (the normal save path) so summaries
     // and search read it directly on the next run instead of re-deriving.
@@ -11565,6 +12224,14 @@ export class InstanceManager extends EventEmitter {
       for (const id of processingIds) {
         const instance = this.instances.get(id);
         if (!instance || instance.info.external) continue;
+        // At-most-once automatic dispatch: never auto-continue an automation-owned turn.
+        if (instance.info.automation) continue;
+        try {
+          const run = this.db.getAutomationRunByInstanceId(id);
+          if (run && (run.status === "running" || run.status === "interrupted")) continue;
+        } catch {
+          // ignore
+        }
 
         this.baseConfig.logger.info(
           `[InstanceManager] Auto-continuing instance "${instance.info.name}" (${id}) — was mid-turn at shutdown`,
@@ -11677,6 +12344,8 @@ export class InstanceManager extends EventEmitter {
             this.setStatus(live, "processing");
             live.process?.send(retryText);
           } else if (live.pendingMessages?.length) {
+            // Settle any automation-owned turn BEFORE draining queued user turns.
+            this.completeActiveAutomationTurn(live, { aborted: message.aborted });
             // The finished turn's end snapshot doubles as the next turn's
             // baseline, so reconcile inline before dispatching.
             await this.reconcileTurnWorktreeLocked(id, live);
@@ -11699,6 +12368,7 @@ export class InstanceManager extends EventEmitter {
             this.refreshPendingPlan(live);
             this.setStatus(live, "idle");
             this.doRefreshTitle(live);
+            this.completeActiveAutomationTurn(live, { aborted: message.aborted });
             this.onDelegatedChildTurnEnd(live, { aborted: message.aborted });
             this.offerOwedTaskWakes(id);
           }
@@ -12135,6 +12805,7 @@ export class InstanceManager extends EventEmitter {
         // If user interrupted specifically to deliver queued messages, dispatch them now
         // (this restarts the process via dispatchUserMessageLocked)
         if (wasInterruptedToSend && live.pendingMessages?.length) {
+          this.completeActiveAutomationTurn(live, { aborted: true });
           const next = this.takeQueuedForDispatch(live);
           this.setStatus(live, "stopped");
           this.emitInstanceStatus(live);
@@ -12157,6 +12828,13 @@ export class InstanceManager extends EventEmitter {
         } else {
           this.setStatus(live, "stopped");
         }
+        this.completeActiveAutomationTurn(live, {
+          aborted: wasCancelledByUser,
+          error:
+            message.code !== 0 && !wasCancelledByUser
+              ? `the chat exited with code ${message.code}`
+              : undefined,
+        });
         this.onDelegatedChildTurnEnd(live, {
           aborted: wasCancelledByUser,
           exitError:
@@ -12195,6 +12873,10 @@ export class InstanceManager extends EventEmitter {
             type: "error",
             message: errorMsg,
           };
+          const activeTurn = this.activeAutomationTurns.get(id);
+          if (activeTurn) {
+            activeTurn.lastProviderError = errorMsg;
+          }
           this.pushHistory(live, errorMessage);
           this.dbSave(live);
           this.emit("instance:error", id, errorMsg);
@@ -12510,6 +13192,7 @@ export class InstanceManager extends EventEmitter {
       if (this.isInstanceNotFoundError(err)) return false;
       throw err;
     });
+    if (pinned) this.emit("automation:chat_pinned", id);
     return persisted || updatedLive;
   }
 

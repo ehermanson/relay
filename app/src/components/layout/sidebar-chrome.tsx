@@ -12,6 +12,7 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
+  Clock,
   DownloadCloud,
   Loader2,
   LogOut,
@@ -30,6 +31,7 @@ import {
   fetchHealth,
 } from "@/lib/api";
 import { useActiveAccount } from "@/hooks/use-active-account";
+import { useAutomations } from "@/hooks/use-automations";
 import { useSystemUpdate } from "@/hooks/use-system-update";
 import { AccountSwitcher } from "./account-switcher";
 import { AddProjectForm } from "../forms/add-project-form";
@@ -315,6 +317,8 @@ export function SidebarSearchTrigger({ onSearchOpen }: { onSearchOpen?: () => vo
 
 export function SidebarFooter() {
   const { isAuthenticated, logout } = useAuthContext();
+  const { data: automationsData } = useAutomations();
+  const activeAutomationCount = automationsData?.automations.filter((a) => a.enabled).length ?? 0;
   const {
     snapshot: updateSnapshot,
     isInstalling: isUpdateInstalling,
@@ -334,6 +338,18 @@ export function SidebarFooter() {
             <Settings size={14} />
             Settings
           </Button>
+          <Link
+            to="/automations"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted transition-colors hover:bg-surface-hover hover:text-text"
+          >
+            <Clock size={14} />
+            Automations
+            {activeAutomationCount > 0 && (
+              <span className="rounded-full bg-accent/15 px-1.5 py-0.25 text-[0.625rem] font-semibold text-accent">
+                {activeAutomationCount}
+              </span>
+            )}
+          </Link>
         </div>
         <div className="flex items-center gap-1">
           {showUpdateButton && (

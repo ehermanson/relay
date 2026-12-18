@@ -12,6 +12,7 @@ import { useTerminalPendingToasts } from "../hooks/use-terminal-pending-toasts";
 import { useTerminalScopes } from "../hooks/use-terminal-scopes";
 import { useTurnEndToasts } from "../hooks/use-turn-end-toasts";
 import { useDesktopAttention } from "@/hooks/use-desktop-attention";
+import { useAutomationChangeSubscription } from "@/hooks/use-automations";
 import { usePushPresence } from "../hooks/use-push-presence";
 
 function AppLayoutWithToasts() {
@@ -36,6 +37,7 @@ function AppLayoutWithToasts() {
   useTerminalScopes();
   usePushPresence(chatId);
   useDesktopAttention();
+  useAutomationChangeSubscription();
   // A pop-out holds one chat for its whole life; the full window it came
   // from keeps the app-wide surfaces (sidebar, turn-end toasts, dialogs).
   const popoutPath = getPopoutPath();

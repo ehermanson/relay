@@ -65,6 +65,21 @@ export function buildPersistedRuntimePayload(
     delete next.aside;
   }
 
+  if (info.automation) {
+    // Persist lineage plus durable promotion (`surfacedAt`) and human participation
+    // so restarts and 90-day run-history pruning preserve retention & visibility.
+    next.automation = {
+      automationId: info.automation.automationId,
+      runId: info.automation.runId,
+      ...(typeof info.automation.surfacedAt === "number"
+        ? { surfacedAt: info.automation.surfacedAt }
+        : {}),
+      ...(info.automation.humanInteracted ? { humanInteracted: true } : {}),
+    };
+  } else {
+    delete next.automation;
+  }
+
   // Older builds stored the source chat's active review here.
   delete next.reviewInstanceId;
 

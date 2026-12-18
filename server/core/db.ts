@@ -23,9 +23,21 @@ import {
 import {
   DEFAULT_ACCOUNT_ID,
   type Account,
+  type Automation,
+  type AutomationKind,
+  type AutomationPushPolicy,
+  type AutomationRun,
+  type AutomationRunConfigSnapshot,
+  type AutomationRunOutcome,
+  type AutomationRunStatus,
+  type AutomationRunTrigger,
+  type AutomationScheduleKind,
+  type AutomationSchedulePreset,
   type DelegatedTaskInfo,
   type DelegatedTaskStatus,
   type ProviderKind,
+  type ProviderModelOptions,
+  type ProviderRuntimeMode,
   type Workstream,
   type WorkstreamStatus,
 } from "#core/types.js";
@@ -92,6 +104,104 @@ const ARTIFACT_SELECT = `SELECT a.*, (
     SELECT v.instance_id FROM artifact_versions v
     WHERE v.artifact_id = a.id AND v.n = a.latest_version
   ) AS updated_by FROM artifacts a`;
+
+function parseJsonOrNull<T>(raw: unknown): T | null {
+  if (typeof raw !== "string" || !raw) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+function rowToAutomation(row: Record<string, unknown>): Automation {
+  const kind: AutomationKind = row.kind === "followup" ? "followup" : "project";
+  const scheduleKind: AutomationScheduleKind =
+    row.schedule_kind === "interval" || row.schedule_kind === "once" ? row.schedule_kind : "cron";
+  const pushPolicy: AutomationPushPolicy =
+    row.push_policy === "always" || row.push_policy === "off" ? row.push_policy : "attention";
+  return {
+    id: String(row.id),
+    accountId: String(row.account_id),
+    projectId: String(row.project_id),
+    workstreamId:
+      typeof row.workstream_id === "string" && row.workstream_id ? row.workstream_id : null,
+    kind,
+    name: String(row.name),
+    prompt: String(row.prompt),
+    scheduleKind,
+    schedulePreset: parseJsonOrNull<AutomationSchedulePreset>(row.schedule_preset_json),
+    cronExpr: typeof row.cron_expr === "string" && row.cron_expr ? row.cron_expr : null,
+    intervalMs: typeof row.interval_ms === "number" ? row.interval_ms : null,
+    runAt: typeof row.run_at === "number" ? row.run_at : null,
+    timezone: String(row.timezone),
+    nextRunAt: typeof row.next_run_at === "number" ? row.next_run_at : null,
+    provider:
+      row.provider === "claude" || row.provider === "codex" || row.provider === "antigravity"
+        ? (row.provider as ProviderKind)
+        : null,
+    model: typeof row.model === "string" && row.model ? row.model : null,
+    modelOptions: parseJsonOrNull<ProviderModelOptions>(row.model_options_json),
+    runtimeMode: String(row.runtime_mode) as ProviderRuntimeMode,
+    authorizedModeCeiling: String(row.authorized_mode_ceiling) as ProviderRuntimeMode,
+    checkoutPath:
+      typeof row.checkout_path === "string" && row.checkout_path ? row.checkout_path : null,
+    targetInstanceId:
+      typeof row.target_instance_id === "string" && row.target_instance_id
+        ? row.target_instance_id
+        : null,
+    timeoutMs: Number(row.timeout_ms),
+    pushPolicy,
+    enabled: Boolean(row.enabled),
+    pausedReason:
+      typeof row.paused_reason === "string" && row.paused_reason ? row.paused_reason : null,
+    consecutiveFailures: Number(row.consecutive_failures ?? 0),
+    revision: Number(row.revision ?? 1),
+    createdByInstanceId:
+      typeof row.created_by_instance_id === "string" && row.created_by_instance_id
+        ? row.created_by_instance_id
+        : null,
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+    lastRunAt: typeof row.last_run_at === "number" ? row.last_run_at : null,
+    archivedAt: typeof row.archived_at === "number" ? row.archived_at : null,
+  };
+}
+
+function rowToAutomationRun(row: Record<string, unknown>): AutomationRun {
+  const trigger: AutomationRunTrigger =
+    row.trigger === "manual" || row.trigger === "catch_up" ? row.trigger : "schedule";
+  const status: AutomationRunStatus =
+    row.status === "running" ||
+    row.status === "completed" ||
+    row.status === "failed" ||
+    row.status === "interrupted" ||
+    row.status === "skipped" ||
+    row.status === "cancelled"
+      ? row.status
+      : "queued";
+  const outcome: AutomationRunOutcome | null =
+    row.outcome === "quiet" || row.outcome === "attention" || row.outcome === "error"
+      ? row.outcome
+      : null;
+  return {
+    id: String(row.id),
+    automationId: String(row.automation_id),
+    instanceId: typeof row.instance_id === "string" && row.instance_id ? row.instance_id : null,
+    trigger,
+    status,
+    outcome,
+    headline: typeof row.headline === "string" && row.headline ? row.headline : null,
+    artifactId: typeof row.artifact_id === "string" && row.artifact_id ? row.artifact_id : null,
+    surfacedAt: typeof row.surfaced_at === "number" ? row.surfaced_at : null,
+    configSnapshot: parseJsonOrNull<AutomationRunConfigSnapshot>(row.config_snapshot_json),
+    scheduledFor: Number(row.scheduled_for),
+    startedAt: typeof row.started_at === "number" ? row.started_at : null,
+    endedAt: typeof row.ended_at === "number" ? row.ended_at : null,
+    error: typeof row.error === "string" && row.error ? row.error : null,
+    createdAt: Number(row.created_at),
+  };
+}
 
 function asBindParams<T extends object>(value: T): SQLiteBindParams {
   return value as unknown as SQLiteBindParams;
@@ -1032,6 +1142,756 @@ export class SessionDB {
       CREATE INDEX IF NOT EXISTS idx_artifacts_instance ON artifacts(instance_id);
       CREATE INDEX IF NOT EXISTS idx_artifacts_workstream ON artifacts(workstream_id);
     `);
+
+    // Automations & runs: scheduled workflows and one-shot follow-ups (added
+    // without a schema-version bump). Never cascaded from the rebuildable
+    // `sessions` table.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS automations (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        workstream_id TEXT,
+        kind TEXT NOT NULL DEFAULT 'project',
+        name TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        schedule_kind TEXT NOT NULL,
+        schedule_preset_json TEXT,
+        cron_expr TEXT,
+        interval_ms INTEGER,
+        run_at INTEGER,
+        timezone TEXT NOT NULL,
+        next_run_at INTEGER,
+        provider TEXT,
+        model TEXT,
+        model_options_json TEXT,
+        runtime_mode TEXT NOT NULL,
+        authorized_mode_ceiling TEXT NOT NULL,
+        checkout_path TEXT,
+        target_instance_id TEXT,
+        timeout_ms INTEGER NOT NULL,
+        push_policy TEXT NOT NULL DEFAULT 'attention',
+        enabled INTEGER NOT NULL DEFAULT 1,
+        paused_reason TEXT,
+        consecutive_failures INTEGER NOT NULL DEFAULT 0,
+        revision INTEGER NOT NULL DEFAULT 1,
+        created_by_instance_id TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        last_run_at INTEGER,
+        archived_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_automations_due
+        ON automations(enabled, archived_at, next_run_at);
+      CREATE INDEX IF NOT EXISTS idx_automations_account
+        ON automations(account_id, archived_at);
+      CREATE INDEX IF NOT EXISTS idx_automations_project
+        ON automations(project_id, archived_at);
+      CREATE INDEX IF NOT EXISTS idx_automations_target_instance
+        ON automations(target_instance_id);
+
+      CREATE TABLE IF NOT EXISTS automation_runs (
+        id TEXT PRIMARY KEY,
+        automation_id TEXT NOT NULL,
+        instance_id TEXT,
+        trigger TEXT NOT NULL,
+        status TEXT NOT NULL,
+        outcome TEXT,
+        headline TEXT,
+        artifact_id TEXT,
+        surfaced_at INTEGER,
+        config_snapshot_json TEXT,
+        scheduled_for INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER,
+        error TEXT,
+        created_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_automation_runs_scheduled_unique
+        ON automation_runs(automation_id, scheduled_for)
+        WHERE trigger != 'manual';
+      CREATE INDEX IF NOT EXISTS idx_automation_runs_history
+        ON automation_runs(automation_id, created_at DESC, id ASC);
+      CREATE INDEX IF NOT EXISTS idx_automation_runs_status
+        ON automation_runs(status);
+      CREATE INDEX IF NOT EXISTS idx_automation_runs_instance
+        ON automation_runs(instance_id);
+    `);
+  }
+
+  // =========================================================================
+  // Automations
+  // =========================================================================
+
+  insertAutomation(automation: Automation): void {
+    this.db
+      .prepare(
+        `INSERT INTO automations (
+          id, account_id, project_id, workstream_id, kind, name, prompt,
+          schedule_kind, schedule_preset_json, cron_expr, interval_ms, run_at,
+          timezone, next_run_at, provider, model, model_options_json,
+          runtime_mode, authorized_mode_ceiling, checkout_path, target_instance_id,
+          timeout_ms, push_policy, enabled, paused_reason, consecutive_failures,
+          revision, created_by_instance_id, created_at, updated_at, last_run_at, archived_at
+        ) VALUES (
+          ?, ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?,
+          ?, ?, ?, ?,
+          ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?
+        )`,
+      )
+      .run(
+        automation.id,
+        automation.accountId,
+        automation.projectId,
+        automation.workstreamId ?? null,
+        automation.kind,
+        automation.name,
+        automation.prompt,
+        automation.scheduleKind,
+        automation.schedulePreset ? JSON.stringify(automation.schedulePreset) : null,
+        automation.cronExpr ?? null,
+        automation.intervalMs ?? null,
+        automation.runAt ?? null,
+        automation.timezone,
+        automation.nextRunAt ?? null,
+        automation.provider ?? null,
+        automation.model ?? null,
+        automation.modelOptions ? JSON.stringify(automation.modelOptions) : null,
+        automation.runtimeMode,
+        automation.authorizedModeCeiling,
+        automation.checkoutPath ?? null,
+        automation.targetInstanceId ?? null,
+        automation.timeoutMs,
+        automation.pushPolicy,
+        automation.enabled ? 1 : 0,
+        automation.pausedReason ?? null,
+        automation.consecutiveFailures,
+        automation.revision,
+        automation.createdByInstanceId ?? null,
+        automation.createdAt,
+        automation.updatedAt,
+        automation.lastRunAt ?? null,
+        automation.archivedAt ?? null,
+      );
+  }
+
+  getAutomation(id: string, options?: { includeArchived?: boolean }): Automation | null {
+    const where = options?.includeArchived ? "id = ?" : "id = ? AND archived_at IS NULL";
+    const row = this.db.prepare(`SELECT * FROM automations WHERE ${where}`).get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? rowToAutomation(row) : null;
+  }
+
+  listAutomations(filter?: {
+    accountId?: string;
+    projectId?: string;
+    kind?: AutomationKind;
+    includeArchived?: boolean;
+  }): Automation[] {
+    const clauses: string[] = [];
+    const params: SQLInputValue[] = [];
+    if (!filter?.includeArchived) {
+      clauses.push("archived_at IS NULL");
+    }
+    if (filter?.accountId) {
+      clauses.push("account_id = ?");
+      params.push(filter.accountId);
+    }
+    if (filter?.projectId) {
+      clauses.push("project_id = ?");
+      params.push(filter.projectId);
+    }
+    if (filter?.kind) {
+      clauses.push("kind = ?");
+      params.push(filter.kind);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const rows = this.db
+      .prepare(`SELECT * FROM automations ${where} ORDER BY enabled DESC, updated_at DESC, id ASC`)
+      .all(...params) as Record<string, unknown>[];
+    return rows.map(rowToAutomation);
+  }
+
+  countActiveAutomations(accountId: string): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM automations
+         WHERE account_id = ? AND archived_at IS NULL AND enabled = 1`,
+      )
+      .get(accountId) as { count?: number } | undefined;
+    return Number(row?.count ?? 0);
+  }
+
+  countAgentCreatedAutomationsSince(instanceId: string, sinceMs: number): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM automations
+         WHERE created_by_instance_id = ? AND created_at >= ?`,
+      )
+      .get(instanceId, sinceMs) as { count?: number } | undefined;
+    return Number(row?.count ?? 0);
+  }
+
+  listDueAutomations(nowMs: number): Automation[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM automations
+         WHERE enabled = 1 AND archived_at IS NULL AND next_run_at IS NOT NULL AND next_run_at <= ?
+         ORDER BY next_run_at ASC, id ASC`,
+      )
+      .all(nowMs) as Record<string, unknown>[];
+    return rows.map(rowToAutomation);
+  }
+
+  updateAutomation(
+    id: string,
+    patch: {
+      name?: string;
+      prompt?: string;
+      workstreamId?: string | null;
+      scheduleKind?: AutomationScheduleKind;
+      schedulePreset?: AutomationSchedulePreset | null;
+      cronExpr?: string | null;
+      intervalMs?: number | null;
+      runAt?: number | null;
+      timezone?: string;
+      nextRunAt?: number | null;
+      provider?: ProviderKind | null;
+      model?: string | null;
+      modelOptions?: ProviderModelOptions | null;
+      runtimeMode?: ProviderRuntimeMode;
+      authorizedModeCeiling?: ProviderRuntimeMode;
+      checkoutPath?: string | null;
+      timeoutMs?: number;
+      pushPolicy?: AutomationPushPolicy;
+      enabled?: boolean;
+      pausedReason?: string | null;
+      consecutiveFailures?: number;
+      lastRunAt?: number | null;
+      archivedAt?: number | null;
+    },
+    nowMs: number,
+  ): Automation | null {
+    const sets: string[] = [];
+    const params: SQLInputValue[] = [];
+    const set = (col: string, val: SQLInputValue) => {
+      sets.push(`${col} = ?`);
+      params.push(val);
+    };
+    if (patch.name !== undefined) set("name", patch.name);
+    if (patch.prompt !== undefined) set("prompt", patch.prompt);
+    if (patch.workstreamId !== undefined) set("workstream_id", patch.workstreamId);
+    if (patch.scheduleKind !== undefined) set("schedule_kind", patch.scheduleKind);
+    if (patch.schedulePreset !== undefined) {
+      set(
+        "schedule_preset_json",
+        patch.schedulePreset ? JSON.stringify(patch.schedulePreset) : null,
+      );
+    }
+    if (patch.cronExpr !== undefined) set("cron_expr", patch.cronExpr);
+    if (patch.intervalMs !== undefined) set("interval_ms", patch.intervalMs);
+    if (patch.runAt !== undefined) set("run_at", patch.runAt);
+    if (patch.timezone !== undefined) set("timezone", patch.timezone);
+    if (patch.nextRunAt !== undefined) set("next_run_at", patch.nextRunAt);
+    if (patch.provider !== undefined) set("provider", patch.provider);
+    if (patch.model !== undefined) set("model", patch.model);
+    if (patch.modelOptions !== undefined) {
+      set("model_options_json", patch.modelOptions ? JSON.stringify(patch.modelOptions) : null);
+    }
+    if (patch.runtimeMode !== undefined) set("runtime_mode", patch.runtimeMode);
+    if (patch.authorizedModeCeiling !== undefined) {
+      set("authorized_mode_ceiling", patch.authorizedModeCeiling);
+    }
+    if (patch.checkoutPath !== undefined) set("checkout_path", patch.checkoutPath);
+    if (patch.timeoutMs !== undefined) set("timeout_ms", patch.timeoutMs);
+    if (patch.pushPolicy !== undefined) set("push_policy", patch.pushPolicy);
+    if (patch.enabled !== undefined) set("enabled", patch.enabled ? 1 : 0);
+    if (patch.pausedReason !== undefined) set("paused_reason", patch.pausedReason);
+    if (patch.consecutiveFailures !== undefined) {
+      set("consecutive_failures", patch.consecutiveFailures);
+    }
+    if (patch.lastRunAt !== undefined) set("last_run_at", patch.lastRunAt);
+    if (patch.archivedAt !== undefined) set("archived_at", patch.archivedAt);
+    if (sets.length === 0) return this.getAutomation(id, { includeArchived: true });
+    sets.push("revision = revision + 1", "updated_at = ?");
+    params.push(nowMs, id);
+    const info = this.db
+      .prepare(`UPDATE automations SET ${sets.join(", ")} WHERE id = ?`)
+      .run(...params);
+    if (info.changes === 0) return null;
+    return this.getAutomation(id, { includeArchived: true });
+  }
+
+  archiveAutomation(id: string, nowMs: number): boolean {
+    const info = this.db
+      .prepare(
+        `UPDATE automations
+         SET archived_at = ?, enabled = 0, next_run_at = NULL, revision = revision + 1, updated_at = ?
+         WHERE id = ? AND archived_at IS NULL`,
+      )
+      .run(nowMs, nowMs, id);
+    return info.changes > 0;
+  }
+
+  pauseAutomationsForProject(projectId: string, reason: string, nowMs: number): number {
+    const info = this.db
+      .prepare(
+        `UPDATE automations
+         SET enabled = 0, paused_reason = ?, next_run_at = NULL, revision = revision + 1, updated_at = ?
+         WHERE project_id = ? AND archived_at IS NULL AND enabled = 1`,
+      )
+      .run(reason, nowMs, projectId);
+    return Number(info.changes);
+  }
+
+  pauseAutomationsForTargetInstance(instanceId: string, reason: string, nowMs: number): number {
+    const info = this.db
+      .prepare(
+        `UPDATE automations
+         SET enabled = 0, paused_reason = ?, next_run_at = NULL, revision = revision + 1, updated_at = ?
+         WHERE target_instance_id = ? AND archived_at IS NULL AND enabled = 1`,
+      )
+      .run(reason, nowMs, instanceId);
+    return Number(info.changes);
+  }
+
+  /**
+   * Cancel queued, never-dispatched scheduled runs for an automation (called
+   * when an automation is explicitly paused so queued capacity-waiting work
+   * cannot fire afterward). Manual runs are unaffected.
+   */
+  cancelQueuedScheduledRunsForAutomation(
+    automationId: string,
+    nowMs: number,
+    reason: string,
+  ): number {
+    const info = this.db
+      .prepare(
+        `UPDATE automation_runs
+         SET status = 'cancelled', ended_at = ?, error = ?
+         WHERE automation_id = ?
+           AND status = 'queued'
+           AND instance_id IS NULL
+           AND trigger != 'manual'`,
+      )
+      .run(nowMs, reason, automationId);
+    return Number(info.changes);
+  }
+
+  /**
+   * Atomically claim a queued, never-dispatched run for execution.
+   * Returns true only when this caller transitioned the row from `queued` to `running`.
+   */
+  claimQueuedRunForDispatch(
+    runId: string,
+    params: { startedAt: number; instanceId?: string | null; surfacedAt?: number | null },
+  ): boolean {
+    const info = this.db
+      .prepare(
+        `UPDATE automation_runs
+         SET status = 'running',
+             started_at = ?,
+             instance_id = COALESCE(?, instance_id),
+             surfaced_at = COALESCE(?, surfaced_at)
+         WHERE id = ? AND status = 'queued' AND instance_id IS NULL`,
+      )
+      .run(params.startedAt, params.instanceId ?? null, params.surfacedAt ?? null, runId);
+    return Number(info.changes) === 1;
+  }
+
+  /**
+   * Atomically claim a scheduled occurrence and advance `next_run_at` in one
+   * transaction. Returns false if the automation is no longer due or the
+   * `(automation_id, scheduled_for)` occurrence was already claimed.
+   */
+  claimScheduledAutomationRun(params: {
+    automationId: string;
+    expectedNextRunAt: number;
+    nextRunAt: number | null;
+    disableAfterClaim?: boolean;
+    run: AutomationRun;
+    nowMs: number;
+  }): boolean {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const current = this.db
+        .prepare(`SELECT enabled, archived_at, next_run_at FROM automations WHERE id = ?`)
+        .get(params.automationId) as
+        | { enabled: number; archived_at: number | null; next_run_at: number | null }
+        | undefined;
+      if (
+        !current ||
+        !current.enabled ||
+        current.archived_at !== null ||
+        current.next_run_at !== params.expectedNextRunAt
+      ) {
+        this.db.exec("ROLLBACK");
+        return false;
+      }
+
+      const insertInfo = this.db
+        .prepare(
+          `INSERT OR IGNORE INTO automation_runs (
+            id, automation_id, instance_id, trigger, status, outcome, headline,
+            artifact_id, surfaced_at, config_snapshot_json, scheduled_for,
+            started_at, ended_at, error, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          params.run.id,
+          params.run.automationId,
+          params.run.instanceId ?? null,
+          params.run.trigger,
+          params.run.status,
+          params.run.outcome ?? null,
+          params.run.headline ?? null,
+          params.run.artifactId ?? null,
+          params.run.surfacedAt ?? null,
+          params.run.configSnapshot ? JSON.stringify(params.run.configSnapshot) : null,
+          params.run.scheduledFor,
+          params.run.startedAt ?? null,
+          params.run.endedAt ?? null,
+          params.run.error ?? null,
+          params.run.createdAt,
+        );
+
+      if (insertInfo.changes === 0) {
+        // Occurrence already claimed; still advance next_run_at so the loop doesn't spin.
+        this.db
+          .prepare(
+            `UPDATE automations
+             SET next_run_at = ?, enabled = CASE WHEN ? THEN 0 ELSE enabled END, updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(
+            params.nextRunAt,
+            params.disableAfterClaim ? 1 : 0,
+            params.nowMs,
+            params.automationId,
+          );
+        this.db.exec("COMMIT");
+        return false;
+      }
+
+      this.db
+        .prepare(
+          `UPDATE automations
+           SET next_run_at = ?,
+               enabled = CASE WHEN ? THEN 0 ELSE enabled END,
+               last_run_at = ?,
+               updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          params.nextRunAt,
+          params.disableAfterClaim ? 1 : 0,
+          params.nowMs,
+          params.nowMs,
+          params.automationId,
+        );
+
+      this.db.exec("COMMIT");
+      return true;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        /* ignore rollback failure */
+      }
+      throw err;
+    }
+  }
+
+  insertAutomationRun(run: AutomationRun): void {
+    this.db
+      .prepare(
+        `INSERT INTO automation_runs (
+          id, automation_id, instance_id, trigger, status, outcome, headline,
+          artifact_id, surfaced_at, config_snapshot_json, scheduled_for,
+          started_at, ended_at, error, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        run.id,
+        run.automationId,
+        run.instanceId ?? null,
+        run.trigger,
+        run.status,
+        run.outcome ?? null,
+        run.headline ?? null,
+        run.artifactId ?? null,
+        run.surfacedAt ?? null,
+        run.configSnapshot ? JSON.stringify(run.configSnapshot) : null,
+        run.scheduledFor,
+        run.startedAt ?? null,
+        run.endedAt ?? null,
+        run.error ?? null,
+        run.createdAt,
+      );
+  }
+
+  getAutomationRun(id: string): AutomationRun | null {
+    const row = this.db.prepare(`SELECT * FROM automation_runs WHERE id = ?`).get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? rowToAutomationRun(row) : null;
+  }
+
+  getAutomationRunByInstanceId(instanceId: string): AutomationRun | null {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM automation_runs
+         WHERE instance_id = ?
+         ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(instanceId) as Record<string, unknown> | undefined;
+    return row ? rowToAutomationRun(row) : null;
+  }
+
+  listAutomationRunsByInstanceIds(
+    instanceIds: string[],
+  ): Map<string, { run: AutomationRun; automationName?: string }> {
+    const result = new Map<string, { run: AutomationRun; automationName?: string }>();
+    if (instanceIds.length === 0) return result;
+    const placeholders = instanceIds.map(() => "?").join(", ");
+    const rows = this.db
+      .prepare(
+        `SELECT r.*, a.name AS automation_name
+         FROM automation_runs r
+         LEFT JOIN automations a ON a.id = r.automation_id
+         WHERE r.instance_id IN (${placeholders})
+         ORDER BY r.created_at DESC`,
+      )
+      .all(...instanceIds) as Record<string, unknown>[];
+    for (const row of rows) {
+      const instanceId = typeof row.instance_id === "string" ? row.instance_id : null;
+      if (!instanceId || result.has(instanceId)) continue;
+      const run = rowToAutomationRun(row);
+      const automationName =
+        typeof row.automation_name === "string" && row.automation_name
+          ? row.automation_name
+          : undefined;
+      result.set(instanceId, { run, automationName });
+    }
+    return result;
+  }
+
+  listAutomationRuns(
+    automationId: string,
+    options?: { limit?: number; offset?: number },
+  ): { runs: AutomationRun[]; total: number } {
+    const limit = Math.max(1, Math.min(200, options?.limit ?? 50));
+    const offset = Math.max(0, options?.offset ?? 0);
+    const totalRow = this.db
+      .prepare(`SELECT COUNT(*) AS count FROM automation_runs WHERE automation_id = ?`)
+      .get(automationId) as { count?: number } | undefined;
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM automation_runs
+         WHERE automation_id = ?
+         ORDER BY created_at DESC, id ASC
+         LIMIT ? OFFSET ?`,
+      )
+      .all(automationId, limit, offset) as Record<string, unknown>[];
+    return {
+      runs: rows.map(rowToAutomationRun),
+      total: Number(totalRow?.count ?? 0),
+    };
+  }
+
+  listLatestAutomationRuns(automationIds: string[]): Map<string, AutomationRun> {
+    const result = new Map<string, AutomationRun>();
+    if (automationIds.length === 0) return result;
+    const placeholders = automationIds.map(() => "?").join(", ");
+    const rows = this.db
+      .prepare(
+        `SELECT r.* FROM automation_runs r
+         INNER JOIN (
+           SELECT automation_id, MAX(created_at) AS max_created
+           FROM automation_runs
+           WHERE automation_id IN (${placeholders})
+           GROUP BY automation_id
+         ) latest ON latest.automation_id = r.automation_id AND latest.max_created = r.created_at
+         ORDER BY r.id ASC`,
+      )
+      .all(...automationIds) as Record<string, unknown>[];
+    for (const row of rows) {
+      const run = rowToAutomationRun(row);
+      if (!result.has(run.automationId)) result.set(run.automationId, run);
+    }
+    return result;
+  }
+
+  listActiveAutomationRuns(): AutomationRun[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM automation_runs
+         WHERE status IN ('queued', 'running')
+         ORDER BY created_at ASC, id ASC`,
+      )
+      .all() as Record<string, unknown>[];
+    return rows.map(rowToAutomationRun);
+  }
+
+  countScheduledRunsSince(accountId: string, sinceMs: number): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS count
+         FROM automation_runs r
+         INNER JOIN automations a ON a.id = r.automation_id
+         WHERE a.account_id = ?
+           AND a.kind = 'project'
+           AND r.trigger != 'manual'
+           AND r.status != 'skipped'
+           AND r.created_at >= ?`,
+      )
+      .get(accountId, sinceMs) as { count?: number } | undefined;
+    return Number(row?.count ?? 0);
+  }
+
+  updateAutomationRun(
+    id: string,
+    patch: {
+      instanceId?: string | null;
+      status?: AutomationRunStatus;
+      outcome?: AutomationRunOutcome | null;
+      headline?: string | null;
+      artifactId?: string | null;
+      surfacedAt?: number | null;
+      startedAt?: number | null;
+      endedAt?: number | null;
+      error?: string | null;
+    },
+  ): AutomationRun | null {
+    const sets: string[] = [];
+    const params: SQLInputValue[] = [];
+    const set = (col: string, val: SQLInputValue) => {
+      sets.push(`${col} = ?`);
+      params.push(val);
+    };
+    if (patch.instanceId !== undefined) set("instance_id", patch.instanceId);
+    if (patch.status !== undefined) set("status", patch.status);
+    if (patch.outcome !== undefined) set("outcome", patch.outcome);
+    if (patch.headline !== undefined) set("headline", patch.headline);
+    if (patch.artifactId !== undefined) set("artifact_id", patch.artifactId);
+    if (patch.surfacedAt !== undefined) set("surfaced_at", patch.surfacedAt);
+    if (patch.startedAt !== undefined) set("started_at", patch.startedAt);
+    if (patch.endedAt !== undefined) set("ended_at", patch.endedAt);
+    if (patch.error !== undefined) set("error", patch.error);
+    if (sets.length === 0) return this.getAutomationRun(id);
+    params.push(id);
+    const info = this.db
+      .prepare(`UPDATE automation_runs SET ${sets.join(", ")} WHERE id = ?`)
+      .run(...params);
+    if (info.changes === 0) return null;
+    return this.getAutomationRun(id);
+  }
+
+  /**
+   * Conditional transition: updates the run row ONLY if its current status is in
+   * `allowedStatuses`. Prevents late catch/cleanup handlers from overwriting an
+   * already-finalized terminal status (such as `cancelled`).
+   */
+  updateAutomationRunIfStatus(
+    id: string,
+    allowedStatuses: AutomationRunStatus[],
+    patch: {
+      instanceId?: string | null;
+      status?: AutomationRunStatus;
+      outcome?: AutomationRunOutcome | null;
+      headline?: string | null;
+      artifactId?: string | null;
+      surfacedAt?: number | null;
+      startedAt?: number | null;
+      endedAt?: number | null;
+      error?: string | null;
+    },
+  ): boolean {
+    if (allowedStatuses.length === 0) return false;
+    const sets: string[] = [];
+    const params: SQLInputValue[] = [];
+    const set = (col: string, val: SQLInputValue) => {
+      sets.push(`${col} = ?`);
+      params.push(val);
+    };
+    if (patch.instanceId !== undefined) set("instance_id", patch.instanceId);
+    if (patch.status !== undefined) set("status", patch.status);
+    if (patch.outcome !== undefined) set("outcome", patch.outcome);
+    if (patch.headline !== undefined) set("headline", patch.headline);
+    if (patch.artifactId !== undefined) set("artifact_id", patch.artifactId);
+    if (patch.surfacedAt !== undefined) set("surfaced_at", patch.surfacedAt);
+    if (patch.startedAt !== undefined) set("started_at", patch.startedAt);
+    if (patch.endedAt !== undefined) set("ended_at", patch.endedAt);
+    if (patch.error !== undefined) set("error", patch.error);
+    if (sets.length === 0) return false;
+    const placeholders = allowedStatuses.map(() => "?").join(", ");
+    params.push(id, ...allowedStatuses);
+    const info = this.db
+      .prepare(
+        `UPDATE automation_runs SET ${sets.join(", ")} WHERE id = ? AND status IN (${placeholders})`,
+      )
+      .run(...params);
+    return Number(info.changes) > 0;
+  }
+
+  nullAutomationRunInstanceId(instanceId: string): number {
+    const info = this.db
+      .prepare(`UPDATE automation_runs SET instance_id = NULL WHERE instance_id = ?`)
+      .run(instanceId);
+    return Number(info.changes);
+  }
+
+  /**
+   * Quiet, unsurfaced completed runs whose Chats are eligible for retention
+   * purge (older than `cutoffMs` OR beyond the latest `keepPerAutomation` per
+   * automation). Callers must still skip chats with artifacts, pins, active
+   * status, or human messages.
+   */
+  listPurgeableQuietRunChats(params: {
+    cutoffMs: number;
+    keepPerAutomation: number;
+  }): Array<{ runId: string; automationId: string; instanceId: string }> {
+    const rows = this.db
+      .prepare(
+        `WITH ranked AS (
+           SELECT id, automation_id, instance_id, created_at,
+                  ROW_NUMBER() OVER (PARTITION BY automation_id ORDER BY created_at DESC, id ASC) AS rn
+           FROM automation_runs
+           WHERE instance_id IS NOT NULL
+             AND surfaced_at IS NULL
+             AND status = 'completed'
+             AND outcome = 'quiet'
+             AND artifact_id IS NULL
+         )
+         SELECT id, automation_id, instance_id
+         FROM ranked
+         WHERE created_at < ? OR rn > ?
+         ORDER BY created_at ASC`,
+      )
+      .all(params.cutoffMs, params.keepPerAutomation) as Array<{
+      id: string;
+      automation_id: string;
+      instance_id: string;
+    }>;
+    return rows.map((row) => ({
+      runId: row.id,
+      automationId: row.automation_id,
+      instanceId: row.instance_id,
+    }));
+  }
+
+  pruneOldAutomationRuns(cutoffMs: number): number {
+    const info = this.db
+      .prepare(
+        `DELETE FROM automation_runs
+         WHERE created_at < ? AND status NOT IN ('queued', 'running')`,
+      )
+      .run(cutoffMs);
+    return Number(info.changes);
   }
 
   // =========================================================================
@@ -3623,6 +4483,44 @@ ${buildSearchIndexSchemaSql()},
             .run(id);
           result.artifactIds.push(id);
         }
+      }
+      // Automations from the source home arrive paused so two homes never both fire.
+      const automationColumns = shared("automations");
+      if (automationColumns) {
+        const selectExprs = automationColumns.map((col) => {
+          if (col === "enabled") return "0";
+          if (col === "next_run_at") return "NULL";
+          if (col === "paused_reason") {
+            return "COALESCE(paused_reason, 'Imported paused — review and re-enable')";
+          }
+          return col;
+        });
+        this.db.exec(
+          `INSERT OR IGNORE INTO main.automations (${automationColumns.join(", ")})
+           SELECT ${selectExprs.join(", ")} FROM src.automations
+           WHERE archived_at IS NULL`,
+        );
+      }
+      const runColumns = shared("automation_runs");
+      if (runColumns && automationColumns) {
+        // Imported active (queued/running) runs arrive terminal so they never fire in this home.
+        const runSelectExprs = runColumns.map((col) => {
+          if (col === "status") {
+            return "CASE WHEN status IN ('queued', 'running') THEN 'skipped' ELSE status END";
+          }
+          if (col === "ended_at") {
+            return "CASE WHEN status IN ('queued', 'running') THEN COALESCE(ended_at, created_at) ELSE ended_at END";
+          }
+          if (col === "error") {
+            return "CASE WHEN status IN ('queued', 'running') THEN COALESCE(error, 'Imported from another Relay home') ELSE error END";
+          }
+          return col;
+        });
+        this.db.exec(
+          `INSERT OR IGNORE INTO main.automation_runs (${runColumns.join(", ")})
+           SELECT ${runSelectExprs.join(", ")} FROM src.automation_runs
+           WHERE automation_id IN (SELECT id FROM main.automations)`,
+        );
       }
       // Pins and done marks the user set on terminal chats over there.
       const flags = new Set(columnsOf("src", "sessions"));

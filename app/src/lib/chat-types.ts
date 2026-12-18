@@ -8,7 +8,7 @@
 import type { HtmlRenderReference } from "@shared/html-render";
 import type { ArtifactEventReference } from "@shared/artifacts";
 import type { UiView } from "@shared/ui-render";
-import type { ActivityMessage } from "@shared/types";
+import type { ActivityMessage, AutomationEventReference } from "@shared/types";
 import type { LargeUserRenderMode } from "@/lib/message-rendering";
 
 // ── Activity types ──────────────────────────────────────────────────
@@ -99,6 +99,13 @@ export interface ArtifactChatItem {
   timestamp?: number;
 }
 
+/** An automation or scheduled follow-up created from this chat. */
+export interface AutomationCreatedChatItem {
+  kind: "automation-created";
+  automation: AutomationEventReference;
+  timestamp?: number;
+}
+
 /** A native view an agent showed with `ui_render`; updates replace `view` in place. */
 export interface UiRenderChatItem {
   kind: "ui-render";
@@ -150,6 +157,7 @@ export type ChatItem =
   | ModelSwitchChatItem
   | HtmlRenderChatItem
   | ArtifactChatItem
+  | AutomationCreatedChatItem
   | UiRenderChatItem
   | ThinkingBlockChatItem
   | ActivityGroupChatItem
@@ -218,6 +226,13 @@ export interface ArtifactRow {
   timestamp?: number;
 }
 
+export interface AutomationCreatedRow {
+  id: string;
+  kind: "automation-created";
+  automation: AutomationEventReference;
+  timestamp?: number;
+}
+
 export interface UiRenderRow {
   id: string;
   kind: "ui-render";
@@ -276,6 +291,7 @@ export type RenderRow =
   | ModelSwitchRow
   | HtmlRenderRow
   | ArtifactRow
+  | AutomationCreatedRow
   | UiRenderRow
   | ThinkingBlockRow
   | AgentCardRow

@@ -1,5 +1,6 @@
 import type {
   AsideSessionInfo,
+  ChatAutomation,
   ProviderContextBlock,
   ChatDelegation,
   ReviewSessionInfo,
@@ -156,6 +157,22 @@ export function getDelegationFromRuntimePayload(
   const { parentInstanceId, taskId, role } = value as Partial<ChatDelegation>;
   if (typeof parentInstanceId !== "string" || typeof taskId !== "string") return undefined;
   return { parentInstanceId, taskId, ...(typeof role === "string" && role ? { role } : {}) };
+}
+
+export function getAutomationFromRuntimePayload(
+  runtimePayload: Record<string, unknown> | undefined,
+): ChatAutomation | undefined {
+  const value = runtimePayload?.automation;
+  if (!value || typeof value !== "object") return undefined;
+  const { automationId, runId, surfacedAt, humanInteracted } = value as Partial<ChatAutomation>;
+  if (typeof automationId !== "string" || !automationId) return undefined;
+  if (typeof runId !== "string" || !runId) return undefined;
+  return {
+    automationId,
+    runId,
+    ...(typeof surfacedAt === "number" ? { surfacedAt } : {}),
+    ...(humanInteracted === true ? { humanInteracted: true } : {}),
+  };
 }
 
 export function getAsideSessionFromRuntimePayload(

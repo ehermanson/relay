@@ -17,6 +17,7 @@ import { fetchProjectChats } from "@/lib/api";
 import { getInstanceChatRoute, instanceMatchesProject } from "@/lib/project-route";
 import { isAttachedChatInstance } from "@/lib/review-session";
 import { isDelegatedChildInstance } from "@/lib/delegation";
+import { isUnsurfacedAutomationRun } from "@/lib/automations";
 import {
   compareChatListOrder,
   deriveInstanceStatusPresentation,
@@ -190,7 +191,10 @@ export function ProjectChatList() {
   const projectInstances = Array.from(projectInstancesMap.values()).sort(compareChatListOrder);
   // One flat list on every viewport.
   const listInstances = projectInstances.filter(
-    (inst) => !isAttachedChatInstance(inst) && !isDelegatedChildInstance(inst),
+    (inst) =>
+      !isAttachedChatInstance(inst) &&
+      !isDelegatedChildInstance(inst) &&
+      !isUnsurfacedAutomationRun(inst),
   );
 
   // Build a lookup for parent session names

@@ -2,6 +2,7 @@ import { buildInboxEntries, type InboxEntry, type InboxSourceGroup } from "@/lib
 import { getChatSortTimestamp } from "@/lib/utils";
 import { isAttachedChatInstance } from "@/lib/review-session";
 import { isDelegatedChildInstance } from "@/lib/delegation";
+import { isUnsurfacedAutomationRun } from "@/lib/automations";
 import type { InstanceInfo } from "@shared/types";
 
 /** How many non-attention destinations Continue shows. */
@@ -17,7 +18,10 @@ export type HomeEntry = InboxEntry & HomeActivity;
 
 export function homeActivity(instances: readonly InstanceInfo[]): HomeActivity {
   const eligible = instances.filter(
-    (chat) => !isAttachedChatInstance(chat) && !isDelegatedChildInstance(chat),
+    (chat) =>
+      !isAttachedChatInstance(chat) &&
+      !isDelegatedChildInstance(chat) &&
+      !isUnsurfacedAutomationRun(chat),
   );
   const attention = eligible.filter(
     (chat) =>

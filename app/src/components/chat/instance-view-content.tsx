@@ -5,6 +5,7 @@ import { chatGitStatusQueryOptions, chatSuggestionsQueryOptions } from "@/lib/ch
 import { motion } from "motion/react";
 import { ChatAccountMismatchBanner } from "@/components/chat/account-mismatch-banner";
 import { DelegatedChildBanner } from "@/components/chat/delegated-child-banner";
+import { AutomationRunBanner } from "@/components/automations/automation-run-banner";
 import { ChatDebug } from "@/components/chat/chat-debug";
 import { ExternalSessionBar } from "@/components/chat/external-session-bar";
 import { InputArea } from "@/components/chat/input-area";
@@ -680,6 +681,7 @@ export function InstanceViewContent() {
           switch must name the account its sends go through. */}
       <ChatAccountMismatchBanner instance={shared.instance} />
       <DelegatedChildBanner instance={shared.instance} />
+      <AutomationRunBanner instance={shared.instance} />
       {shared.isLoadingSession || (!shared.hasLoadedHistory && shared.items.length === 0) ? (
         loadingContent
       ) : !hasMessagesSent && !shared.isActive && !shared.showThinkingIndicator ? (

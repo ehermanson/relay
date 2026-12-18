@@ -18,6 +18,7 @@ import { createInstance } from "@/lib/api";
 import { reportCreateInstanceError } from "@/stores/process-limit-store";
 import { isAttachedChatInstance } from "@/lib/review-session";
 import { isDelegatedChildInstance } from "@/lib/delegation";
+import { isUnsurfacedAutomationRun } from "@/lib/automations";
 import { deriveInstanceStatusPresentation, formatTimeAgo } from "@/lib/utils";
 import type { InstanceInfo } from "@shared/types";
 
@@ -73,7 +74,10 @@ function SessionPicker({
   const [filter, setFilter] = useState("");
   const filtered = instances
     .filter((i) => i.id !== excludeId)
-    .filter((i) => !isAttachedChatInstance(i) && !isDelegatedChildInstance(i))
+    .filter(
+      (i) =>
+        !isAttachedChatInstance(i) && !isDelegatedChildInstance(i) && !isUnsurfacedAutomationRun(i),
+    )
     .filter(
       (i) =>
         !filter ||

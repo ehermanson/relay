@@ -25,6 +25,8 @@
 | **Delegated task**   | Work one **Chat** hands to a child **Chat** through Relay orchestration.                    | Subagent, space                |
 | **Code Review**      | A **Delegated task** the user starts from a **Chat**; its findings wait for "Send to chat". | Review chat, attached review   |
 | **Workstream**       | A long-lived, account-scoped group of **Chats** for one effort, across **Projects**.        | Epic, folder, tag, space       |
+| **Automation**       | A scheduled, account-scoped workflow that runs a **Chat** on a cadence or one-shot time.    | Job, cron, scheduled task      |
+| **Automation run**   | One execution of an **Automation**, backed by a **Chat** and recorded in run history.       | Run instance, cron execution   |
 | **Read-only chat**   | A **Chat** whose recorded working directory no longer exists; readable, never resumed.      | Archived chat, closed chat     |
 
 ## Planning and tasking

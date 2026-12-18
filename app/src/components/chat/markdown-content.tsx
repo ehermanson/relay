@@ -13,7 +13,9 @@ import { localImageSrc } from "@/lib/local-file-url";
 import { parseChatLinkHref, splitChatLinks } from "@/lib/chat-links";
 import { ChatLinkChip } from "@/components/chat/chat-link-chip";
 import { ArtifactLinkChip } from "@/components/artifacts/artifact-link-chip";
+import { AutomationLinkChip } from "@/components/automations/automation-link-chip";
 import { parseArtifactLinkHref, splitArtifactLinks } from "@shared/artifacts";
+import { parseAutomationLinkHref, splitAutomationLinks } from "@/lib/automations";
 
 interface MarkdownContentProps {
   text: string;
@@ -75,11 +77,19 @@ function walkChatLinks(node: MdastNode, insideLink: boolean): void {
           next.push(linkNode(segment.href));
           continue;
         }
-        // Artifact links (`relay://artifact/<id>[@n]`) become chips the same way.
+        // Artifact links (`relay://artifact/<id>[@n]`) and automation links (`relay://automation/<id>`) become chips the same way.
         for (const part of splitArtifactLinks(segment.text)) {
-          next.push(
-            part.kind === "text" ? { type: "text", value: part.text } : linkNode(part.href),
-          );
+          if (part.kind === "artifact") {
+            next.push(linkNode(part.href));
+            continue;
+          }
+          for (const autoPart of splitAutomationLinks(part.text)) {
+            next.push(
+              autoPart.kind === "text"
+                ? { type: "text", value: autoPart.text }
+                : linkNode(autoPart.href),
+            );
+          }
         }
       }
     } else if (child.type === "inlineCode" && !insideLink && isRelayLink(child.value)) {
@@ -97,7 +107,11 @@ function walkChatLinks(node: MdastNode, insideLink: boolean): void {
 function isRelayLink(value: unknown): boolean {
   if (typeof value !== "string") return false;
   const href = value.trim();
-  return parseChatLinkHref(href) !== null || parseArtifactLinkHref(href) !== null;
+  return (
+    parseChatLinkHref(href) !== null ||
+    parseArtifactLinkHref(href) !== null ||
+    parseAutomationLinkHref(href) !== null
+  );
 }
 
 function remarkMentions() {
@@ -477,6 +491,15 @@ function MarkdownLink({
     return <ArtifactLinkChip artifact={artifactRef} label={label} className={LINK_CHIP_CLASS} />;
   }
 
+  const automationId = parseAutomationLinkHref(href);
+  if (automationId) {
+    const text = textOf(children).trim();
+    const label = text && text !== href ? text : undefined;
+    return (
+      <AutomationLinkChip automationId={automationId} label={label} className={LINK_CHIP_CLASS} />
+    );
+  }
+
   if (href.startsWith("relay-file-mention:")) {
     const path = href.slice("relay-file-mention:".length);
     const basename = path.split("/").pop() || path;
@@ -634,7 +657,13 @@ const MD_COMPONENTS = {
 };
 
 function transformUrl(url: string, key: string): string {
-  if (url.startsWith("relay-") || parseChatLinkHref(url) || parseArtifactLinkHref(url)) return url;
+  if (
+    url.startsWith("relay-") ||
+    parseChatLinkHref(url) ||
+    parseArtifactLinkHref(url) ||
+    parseAutomationLinkHref(url)
+  )
+    return url;
   if (key === "src") {
     const local = localImageSrc(url);
     if (local) return local;

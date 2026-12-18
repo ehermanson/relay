@@ -28,6 +28,7 @@ import type { WebSocketServer } from "ws";
 import { resolveConfig, type RelayOptions, type RelayConfig } from "#server/config.js";
 import { AuthManager } from "#server/auth.js";
 import { InstanceManager } from "#core/instance-manager.js";
+import { AutomationManager } from "#core/automation-manager.js";
 import { TerminalManager } from "#core/terminal-manager.js";
 import { createWebSocketServer } from "#server/websocket.js";
 import { createRequestHandler } from "#server/http.js";
@@ -56,6 +57,7 @@ export class Relay {
   }
 
   reconcile(): Promise<void> {
+    this.automationManager.reconcile();
     return this.instanceManager.reconcile();
   }
 
@@ -92,6 +94,7 @@ export class Relay {
   private wss: WebSocketServer;
   private auth: AuthManager;
   private instanceManager: InstanceManager;
+  private automationManager: AutomationManager;
   private terminalManager: TerminalManager | null = null;
   private sockets = new Set<import("node:net").Socket>();
   private quiescing = false;
@@ -107,6 +110,8 @@ export class Relay {
     try {
       this.auth = new AuthManager(this.config);
       this.instanceManager = new InstanceManager(this.config);
+      this.automationManager = new AutomationManager(this.instanceManager);
+      this.instanceManager.setAutomationManager(this.automationManager);
       let pushNotifications: PushNotifications | undefined;
       try {
         pushNotifications = new PushNotifications(this.auth, this.instanceManager, this.config);
@@ -115,6 +120,11 @@ export class Relay {
           "Background notifications unavailable:",
           error instanceof Error ? error.message : String(error),
         );
+      }
+      if (pushNotifications) {
+        this.automationManager.on("notify", (event) => {
+          void pushNotifications.notifyAutomation(event);
+        });
       }
 
       // Use a lazy getter so the request handler can reference the WS connection count
@@ -129,6 +139,7 @@ export class Relay {
         {
           ...(options.updateManager ? { updateManager: options.updateManager } : {}),
           pushNotifications,
+          automationManager: this.automationManager,
           getTunnelUrl: options.getTunnelUrl,
         },
       );
@@ -213,6 +224,8 @@ export class Relay {
     await this.listenWithRetry();
     // Sessions started from here on get Relay's MCP tools (needs the real port).
     this.instanceManager.setOrchestrationEndpoint(relayMcpUrl(this.config.host, this.config.port));
+    // Start scheduler after restore & MCP endpoint are ready so runs have tools.
+    this.automationManager.start();
 
     // Background: scan filesystem for new sessions, then start discovery polling.
     // Not awaited — server is already listening.
@@ -238,6 +251,7 @@ export class Relay {
    */
   stop(): Promise<void> {
     this.stopping = true;
+    this.automationManager.stop();
     if (this.backgroundStartupTimer) clearTimeout(this.backgroundStartupTimer);
     this.backgroundStartupTimer = null;
     return new Promise((resolve, reject) => {

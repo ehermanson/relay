@@ -133,7 +133,14 @@ export const TASK_WAKE_RESULT_BUDGET = 16_000;
  */
 const TASK_WAKE_PREFIX = "[Relay task update] ";
 const CHAT_MESSAGE_PREFIX = "[Relay message] ";
-const RELAY_AGENT_MESSAGE_PREFIXES = [TASK_WAKE_PREFIX, CHAT_MESSAGE_PREFIX];
+const AUTOMATION_RUN_PREFIX = "[Relay automation] ";
+const SCHEDULED_FOLLOWUP_PREFIX = "[Relay scheduled follow-up] ";
+const RELAY_AGENT_MESSAGE_PREFIXES = [
+  TASK_WAKE_PREFIX,
+  CHAT_MESSAGE_PREFIX,
+  AUTOMATION_RUN_PREFIX,
+  SCHEDULED_FOLLOWUP_PREFIX,
+];
 
 const STATUS_WORDS: Record<DelegatedTaskStatus, string> = {
   running: "is still running",
@@ -181,6 +188,28 @@ export function buildHeldResultMessage(task: DelegatedTaskInfo): string {
  */
 export function buildChatMessage(sender: Pick<InstanceInfo, "id" | "name">, text: string): string {
   return `${CHAT_MESSAGE_PREFIX}${sender.name}\n\nMessage from the chat ${relayChatLink(sender.id)}. Reply here as usual; the sender reads your reply.\n\n${text.trim()}`;
+}
+
+/** Per-run prompt envelope for a fresh project Automation run. */
+export function buildAutomationRunMessage(automationName: string, prompt: string): string {
+  const safeName = automationName.replace(/[\r\n]+/g, " ").trim() || "Automation";
+  return [
+    `${AUTOMATION_RUN_PREFIX}${safeName}`,
+    "",
+    prompt.trim(),
+    "",
+    'When you finish, call `automation_report` with `outcome: "quiet"` if nothing needs the user\'s attention, or `outcome: "attention"` with a short `headline` (and optional `artifact` link if you wrote a report). If you do not call `automation_report`, Relay surfaces this run for review.',
+  ].join("\n");
+}
+
+/** Envelope for a one-shot scheduled follow-up delivered into its creating chat. */
+export function buildScheduledFollowupMessage(name: string, prompt: string): string {
+  const safeName = name.replace(/[\r\n]+/g, " ").trim() || "Scheduled follow-up";
+  return `${SCHEDULED_FOLLOWUP_PREFIX}${safeName}\n\n${prompt.trim()}`;
+}
+
+export function isAutomationPromptText(text: string): boolean {
+  return text.startsWith(AUTOMATION_RUN_PREFIX) || text.startsWith(SCHEDULED_FOLLOWUP_PREFIX);
 }
 
 /**

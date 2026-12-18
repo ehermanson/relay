@@ -1399,3 +1399,170 @@ export async function moveArtifactToWorkstream(id: string, workstreamId: string)
     throw new ApiError(data.error || "Failed to move artifact", res.status);
   }
 }
+
+// ─── Automations ──────────────────────────────────────────────────────────
+
+export interface AutomationsListResponse {
+  automations: import("@shared/types").AutomationSummary[];
+  budget: import("@shared/types").AutomationDailyBudgetStatus;
+}
+
+export interface AutomationDetailResponse {
+  automation: import("@shared/types").AutomationSummary;
+  runs: import("@shared/types").AutomationRun[];
+  totalRuns: number;
+}
+
+export interface AutomationCheckoutOption {
+  path: string;
+  branch: string;
+  isMain: boolean;
+}
+
+export interface CreateAutomationPayload {
+  accountId?: string;
+  projectId: string;
+  workstreamId?: string | null;
+  kind?: import("@shared/types").AutomationKind;
+  name: string;
+  prompt: string;
+  scheduleKind?: import("@shared/types").AutomationScheduleKind;
+  schedulePreset?: import("@shared/types").AutomationSchedulePreset | null;
+  cronExpr?: string | null;
+  intervalMs?: number | null;
+  runAt?: number | null;
+  timezone?: string | null;
+  provider?: import("@shared/types").ProviderKind | null;
+  model?: string | null;
+  modelOptions?: import("@shared/types").ProviderModelOptions | null;
+  runtimeMode?: import("@shared/types").ProviderRuntimeMode;
+  checkoutPath?: string | null;
+  timeoutMs?: number;
+  pushPolicy?: import("@shared/types").AutomationPushPolicy;
+  enabled?: boolean;
+}
+
+export type UpdateAutomationPayload = Partial<Omit<CreateAutomationPayload, "projectId" | "kind">>;
+
+export async function fetchAutomations(params?: {
+  accountId?: string;
+  projectId?: string;
+  kind?: import("@shared/types").AutomationKind;
+}): Promise<AutomationsListResponse> {
+  const qs = new URLSearchParams();
+  if (params?.accountId) qs.set("accountId", params.accountId);
+  if (params?.projectId) qs.set("projectId", params.projectId);
+  if (params?.kind) qs.set("kind", params.kind);
+  const query = qs.toString();
+  const res = await fetch(`/api/automations${query ? `?${query}` : ""}`);
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ error: "Failed to load automations" }));
+    throw new ApiError(data.error || "Failed to load automations", res.status);
+  }
+  return res.json();
+}
+
+export async function fetchAutomationDetail(
+  id: string,
+  params?: { accountId?: string; limit?: number; offset?: number },
+): Promise<AutomationDetailResponse> {
+  const qs = new URLSearchParams();
+  if (params?.accountId) qs.set("accountId", params.accountId);
+  if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+  if (params?.offset !== undefined) qs.set("offset", String(params.offset));
+  const query = qs.toString();
+  const res = await fetch(`/api/automations/${encodeURIComponent(id)}${query ? `?${query}` : ""}`);
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ error: "Automation not found" }));
+    throw new ApiError(data.error || "Automation not found", res.status);
+  }
+  return res.json();
+}
+
+export async function fetchAutomationCheckouts(
+  projectId: string,
+  accountId?: string,
+): Promise<AutomationCheckoutOption[]> {
+  const qs = new URLSearchParams({ projectId });
+  if (accountId) qs.set("accountId", accountId);
+  const res = await fetch(`/api/automations/checkouts?${qs.toString()}`);
+  if (!res.ok) return [];
+  const data = (await res.json()) as { checkouts?: AutomationCheckoutOption[] };
+  return data.checkouts ?? [];
+}
+
+export async function createAutomationApi(
+  payload: CreateAutomationPayload,
+): Promise<{ automation: import("@shared/types").Automation }> {
+  const res = await fetch("/api/automations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ error: "Failed to create automation" }));
+    throw new ApiError(data.error || "Failed to create automation", res.status);
+  }
+  return res.json();
+}
+
+export async function updateAutomationApi(
+  id: string,
+  payload: UpdateAutomationPayload,
+  accountId?: string,
+): Promise<{ automation: import("@shared/types").Automation }> {
+  const qs = accountId ? `?accountId=${encodeURIComponent(accountId)}` : "";
+  const res = await fetch(`/api/automations/${encodeURIComponent(id)}${qs}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(accountId ? { ...payload, accountId } : payload),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ error: "Failed to update automation" }));
+    throw new ApiError(data.error || "Failed to update automation", res.status);
+  }
+  return res.json();
+}
+
+export async function deleteAutomationApi(id: string, accountId?: string): Promise<void> {
+  const qs = accountId ? `?accountId=${encodeURIComponent(accountId)}` : "";
+  const res = await fetch(`/api/automations/${encodeURIComponent(id)}${qs}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ error: "Failed to delete automation" }));
+    throw new ApiError(data.error || "Failed to delete automation", res.status);
+  }
+}
+
+export async function triggerAutomationRunApi(
+  id: string,
+  accountId?: string,
+): Promise<{ run: import("@shared/types").AutomationRun }> {
+  const qs = accountId ? `?accountId=${encodeURIComponent(accountId)}` : "";
+  const res = await fetch(`/api/automations/${encodeURIComponent(id)}/run${qs}`, {
+    method: "POST",
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ error: "Failed to trigger automation" }));
+    throw new ApiError(data.error || "Failed to trigger automation", res.status);
+  }
+  return res.json();
+}
+
+export async function cancelAutomationRunApi(
+  automationId: string,
+  runId: string,
+  accountId?: string,
+): Promise<{ run: import("@shared/types").AutomationRun }> {
+  const qs = accountId ? `?accountId=${encodeURIComponent(accountId)}` : "";
+  const res = await fetch(
+    `/api/automations/${encodeURIComponent(automationId)}/runs/${encodeURIComponent(runId)}/cancel${qs}`,
+    { method: "POST" },
+  );
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ error: "Failed to cancel run" }));
+    throw new ApiError(data.error || "Failed to cancel run", res.status);
+  }
+  return res.json();
+}
