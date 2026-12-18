@@ -48,7 +48,7 @@ export function ComposerPanel({
   const editorContainerRef = useRef<HTMLDivElement>(null);
   const [nativeMobileComposer] = useNativeMobileComposer();
   const isCoarsePointer = useMediaQuery("(pointer: coarse)");
-  // Experiment: native textarea on touch devices (Settings → General).
+  // Native textarea on touch devices by default (Settings → General can turn it off).
   const Editor = nativeMobileComposer && isCoarsePointer ? ComposerTextarea : ComposerEditor;
   const { popoverState, close: closeTaskPopover } = useTaskMentionPopover(editorContainerRef, {
     projectId,

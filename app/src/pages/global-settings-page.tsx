@@ -820,7 +820,7 @@ function NativeMobileComposerSettingsRow() {
   return (
     <SettingRow
       label="Native text field on touch devices"
-      description="Experimental. Use the browser's built-in text field for the composer on phones and tablets for native autocorrect and predictive text. Mentions and slash commands appear as plain text. Saved on this device only."
+      description="Use the browser's built-in text field for the composer on phones and tablets, for native autocorrect and predictive text. Mentions and slash commands appear as plain text. Turn off for the rich editor. Saved on this device only."
     >
       <Switch checked={enabled} onCheckedChange={setEnabled} />
     </SettingRow>
