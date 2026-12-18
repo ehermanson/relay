@@ -53,8 +53,8 @@ ship first if the run is interrupted. If none are eligible, do nothing and repor
    `relay tasks comment <id> --body "Kicked back — needs human design. <why>"`, keep
    its status `open`, report it as "kicked back, needs human design," and move on to the
    next eligible task (do not abort the whole run).
-4. Update AGENTS.md / README.md if the change makes the docs stale (CLAUDE.md self-maintenance
-   rule).
+4. Update the affected `docs/architecture/` file (and README.md or AGENTS.md when needed) if the
+   change makes the docs stale (AGENTS.md Docs rule).
 5. In this branch’s worktree, use `relay tasks update <id> --status in_progress`. Include
    only this task’s state/comment changes in its code PR. Open-PR checks above prevent a
    second implementation run before merge; other worktrees may independently pick up work.

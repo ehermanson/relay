@@ -85,7 +85,7 @@ artifact_list({ scope?: "default" | "chat" | "workstream", query? })
 ## UI
 
 - **Card in chat**: compact (kind icon, title, `v3`, note), not the full page. Opens the viewer.
-- **Viewer**: a sidecar tab on desktop (the four registration points in AGENTS.md), full screen on phones. Version switcher, open in new tab, copy link, download source.
+- **Viewer**: a sidecar tab on desktop (the four registration points in `docs/architecture/delegated-agents.md`), full screen on phones. Version switcher, open in new tab, copy link, download source.
 - **Workstream folder**: artifact count and a short list; the deferred Workstream home (phase 3 of `plans/workstreams.md`) leads with them.
 - Prototype on `/sandbox` first.
 

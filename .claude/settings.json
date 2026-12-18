@@ -1,0 +1,24 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(git * --hard*)",
+      "Bash(git checkout -- *)",
+      "Bash(git checkout .)",
+      "Bash(git restore *)",
+      "Bash(git clean *)",
+      "Bash(git stash drop*)",
+      "Bash(git stash clear*)",
+      "Bash(git push *--force*)",
+      "Bash(git push -f*)",
+      "Bash(git push * -f*)",
+      "Bash(git * --no-verify*)",
+      "Bash(pnpm desktop:release*)",
+      "Bash(gh release *)",
+      "Bash(gh pr merge *)",
+      "Bash(rm *sessions.db*)",
+      "Bash(rm *relay.db*)",
+      "Read(~/.relay/tunnel-token-*)",
+      "Read(~/.relay-develop/tunnel-token-*)"
+    ]
+  }
+}
