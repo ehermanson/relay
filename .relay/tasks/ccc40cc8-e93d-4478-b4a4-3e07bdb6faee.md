@@ -2,7 +2,7 @@
 version: 2
 id: "ccc40cc8-e93d-4478-b4a4-3e07bdb6faee"
 title: "Anthropic SDK 1.15.0–1.17.0: surface new error codes in Relay error handling"
-status: "open"
+status: "cancelled"
 priority: 1
 type: "task"
 tags:
@@ -12,8 +12,8 @@ tags:
 parent: null
 blockedBy: []
 createdAt: "2026-12-07T14:18:35.200Z"
-updatedAt: "2026-12-07T14:18:35.200Z"
-closedAt: null
+updatedAt: "2026-12-18T23:47:36.499Z"
+closedAt: "2026-12-18T23:47:36.499Z"
 ---
 Anthropic SDK versions 1.15.0–1.17.0 (all in the upgrade path from Relay's current 0.109.0 baseline) added new API error codes that Relay should recognize and surface to users:
 

@@ -2,7 +2,7 @@
 version: 2
 id: "de79ce2d-b1c9-42dc-89ac-3bc4c6a20ae1"
 title: "Anthropic SDK 1.19.0: async_tools capability on sessions — assess for ProviderCapabilities"
-status: "open"
+status: "cancelled"
 priority: 2
 type: "task"
 tags:
@@ -12,8 +12,8 @@ tags:
 parent: null
 blockedBy: []
 createdAt: "2026-12-14T14:12:04.848Z"
-updatedAt: "2026-12-14T14:12:04.848Z"
-closedAt: null
+updatedAt: "2026-12-18T23:47:37.827Z"
+closedAt: "2026-12-18T23:47:37.827Z"
 ---
 Anthropic SDK 1.19.0 introduced an `async_tools` option on API sessions/deployments and a corresponding `capabilities.async_tools` field on the response. This allows tools to run asynchronously rather than blocking the response stream.
 

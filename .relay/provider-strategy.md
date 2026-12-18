@@ -37,13 +37,21 @@ coherence is the product, not exclusivity.
 
 0. **Breaking / deprecation** — an SDK or app-server change that alters or removes something
    Relay's contract depends on (renamed/removed method, changed message shape, deprecated
-   arg, bumped min version). ALWAYS file, priority 1, tag `bucket-0`. Highest-value output;
-   surface at the top of the summary. The experimental `get_usage` method is the canonical
-   example of an API flagged to change. Note: our SDK deps are pinned, so an upstream
-   breaking change is a heads-up for our next upgrade, not an already-broken state.
+   arg, bumped min version). Highest-value output; surface at the top of the summary. The
+   experimental `get_usage` method is the canonical example of an API flagged to change.
+   Where it goes depends on when it reaches Relay:
+   - **Already live** (Relay runs whatever is installed): Claude Code CLI behavior and
+     stream/message shapes, and everything Codex. File a task, priority 1, tag `bucket-0`.
+   - **Only on our next SDK upgrade** (`@anthropic-ai/claude-agent-sdk` is pinned: method
+     signatures, option validation, types): do NOT file a task. Add a checklist item to the
+     open "Upgrade @anthropic-ai/claude-agent-sdk" epic (create it if none is open).
+   - **`@anthropic-ai/sdk` (the API client)**: Relay never imports it, so skip it unless the
+     change is a wire shape Claude Code will emit, which is the "already live" case above.
 1. **Free** — flows through automatically. No task. One-line note.
 2. **Capability-declaration** — flag in `ProviderCapabilities` + UI control. File a task,
-   pre-scoped, near-mechanical.
+   pre-scoped, near-mechanical, only when a Relay user would plausibly want to set it per
+   chat or project, or see it in the UI. Settings that only matter to SDK embedders,
+   enterprise admins or headless pipelines: note as "skipped, no user need" instead.
 3. **New surface** — needs design. File a task only if it passes the "what we chase" test
    above; otherwise note as "skipped, out of lane" with a one-line reason.
 
