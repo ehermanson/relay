@@ -1745,6 +1745,157 @@ describe("ClaudeSdkSession", () => {
     });
   });
 
+  describe("newer message shapes from Claude Code", () => {
+    function stream(harness, event) {
+      harness.fakeQuery.emit({ type: "stream_event", session_id: "sess-1", event });
+    }
+
+    it("flushes text streamed before a tool call ahead of the tool's activity", async () => {
+      const harness = makeHarness();
+      const session = await createTestSession(harness);
+      const order = [];
+      session.on("output", (o) => {
+        if (o.text && !o.isWaiting) order.push(`text:${o.text}`);
+      });
+      session.on("activity", (a) => {
+        if (a.activity === "tool_use") order.push(`tool:${a.tool}`);
+      });
+
+      session.send("go");
+      stream(harness, { type: "message_start" });
+      stream(harness, {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text", text: "" },
+      });
+      stream(harness, {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: "Checking first." },
+      });
+      // The text block's own frame arrives while the stream is still open.
+      harness.fakeQuery.emit({
+        type: "assistant",
+        session_id: "sess-1",
+        message: { content: [{ type: "text", text: "Checking first." }] },
+      });
+      // The tool call starts (and Claude Code may already run it) before message_stop.
+      stream(harness, {
+        type: "content_block_start",
+        index: 1,
+        content_block: { type: "tool_use", id: "tu-1", name: "Read", input: {} },
+      });
+      harness.fakeQuery.emit({
+        type: "assistant",
+        session_id: "sess-1",
+        message: {
+          content: [{ type: "tool_use", id: "tu-1", name: "Read", input: { file_path: "/a" } }],
+        },
+      });
+      stream(harness, {
+        type: "content_block_start",
+        index: 2,
+        content_block: { type: "text", text: "" },
+      });
+      stream(harness, {
+        type: "content_block_delta",
+        index: 2,
+        delta: { type: "text_delta", text: "And after." },
+      });
+      stream(harness, { type: "message_stop" });
+      await tick();
+
+      assert.deepEqual(order, ["text:Checking first.", "tool:Read", "text:And after."]);
+      session.close();
+    });
+
+    it("ignores unknown content blocks and stream events without dropping known ones", async () => {
+      const harness = makeHarness();
+      const session = await createTestSession(harness);
+      const outputs = collectEvents(session, "output");
+      const activities = collectEvents(session, "activity");
+
+      session.send("go");
+      stream(harness, { type: "message_start" });
+      stream(harness, { type: "tool_change", added: ["Foo"], removed: [] });
+      stream(harness, {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "tool_addition", tools: [{ name: "Foo" }] },
+      });
+      stream(harness, {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "future_delta", value: 1 },
+      });
+      stream(harness, { type: "message_stop" });
+      harness.fakeQuery.emit({
+        type: "assistant",
+        session_id: "sess-1",
+        message: {
+          content: [
+            { type: "tool_removal", tools: [{ name: "Foo" }] },
+            { type: "thinking", thinking: "Between tools." },
+            { type: "text", text: "Done." },
+          ],
+        },
+      });
+      await tick();
+
+      const thinking = activities.filter(([a]) => a.activity === "thinking");
+      assert.equal(thinking.length, 1);
+      assert.equal(thinking[0][0].detail, "Between tools.");
+      const texts = outputs.filter(([o]) => o.text && !o.isWaiting).map(([o]) => o.text);
+      assert.deepEqual(texts, ["Done."]);
+      session.close();
+    });
+
+    it("shows a warning when a turn stops because the context window is full", async () => {
+      const harness = makeHarness();
+      const session = await createTestSession(harness);
+      const systemEvents = collectEvents(session, "systemEvent");
+
+      session.send("go");
+      harness.fakeQuery.emit({
+        type: "result",
+        subtype: "success",
+        session_id: "sess-1",
+        is_error: false,
+        stop_reason: "model_context_window_exceeded",
+        modelUsage: {},
+      });
+      await tick();
+
+      const notices = systemEvents.filter(([e]) => e.event === "informational");
+      assert.equal(notices.length, 1);
+      assert.equal(notices[0][0].payload.level, "warning");
+      assert.match(notices[0][0].payload.content, /context window is full/);
+      assert.equal(session.isProcessing, false);
+      session.close();
+    });
+
+    it("ends the turn quietly on stop reasons Relay doesn't know", async () => {
+      const harness = makeHarness();
+      const session = await createTestSession(harness);
+      const systemEvents = collectEvents(session, "systemEvent");
+
+      session.send("go");
+      harness.fakeQuery.emit({
+        type: "result",
+        subtype: "success",
+        session_id: "sess-1",
+        is_error: false,
+        stop_reason: "idle",
+        modelUsage: {},
+      });
+      await tick();
+
+      assert.equal(systemEvents.filter(([e]) => e.event === "informational").length, 0);
+      assert.equal(session.isProcessing, false);
+      session.close();
+    });
+  });
+
   describe("createSdkSessionSync", () => {
     it("creates a session synchronously with a pre-resolved queryFn", () => {
       const harness = makeHarness();
