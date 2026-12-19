@@ -18,6 +18,7 @@ import { formatAutomationSchedule } from "@shared/automation-schedule";
 import { SidebarToggle, ViewHeader } from "@/components/ui/view-header";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+import { RunStatusBadge } from "@/components/automations/run-status-badge";
 import { AutomationFormDialog } from "@/components/automations/automation-form-dialog";
 import { ArtifactLinkChip } from "@/components/artifacts/artifact-link-chip";
 import { useAutomationDetail, useAutomationMutations } from "@/hooks/use-automations";
@@ -178,8 +179,8 @@ export function AutomationDetailPage() {
               </Button>
             </>
           )}
-          <Button size="sm" variant="ghost" onClick={handleDelete} disabled={remove.isPending}>
-            <Trash2 size={14} className="text-muted hover:text-danger" />
+          <Button size="sm" variant="danger" onClick={handleDelete} disabled={remove.isPending}>
+            <Trash2 size={14} />
           </Button>
         </div>
       </ViewHeader>
@@ -258,25 +259,13 @@ export function AutomationDetailPage() {
                     >
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[0.75rem] font-medium ${
-                              isActive
-                                ? "bg-accent/15 text-accent"
-                                : run.status === "failed" || run.status === "interrupted"
-                                  ? "bg-danger/15 text-danger"
-                                  : run.outcome === "attention"
-                                    ? "bg-warning/15 text-warning"
-                                    : run.status === "completed"
-                                      ? "bg-success/15 text-success"
-                                      : "bg-surface-hover text-muted"
-                            }`}
-                          >
+                          <RunStatusBadge status={run.status} outcome={run.outcome}>
                             {run.status === "completed" && run.outcome
                               ? run.outcome === "quiet"
                                 ? "Completed · Quiet"
                                 : "Completed · Attention"
                               : run.status}
-                          </span>
+                          </RunStatusBadge>
                           <span className="text-[0.75rem] text-muted">
                             {run.trigger} ·{" "}
                             {formatTime(run.startedAt ?? run.scheduledFor, auto.timezone)}
@@ -289,7 +278,7 @@ export function AutomationDetailPage() {
                         </div>
                         {run.headline && <p className="text-text/90">{run.headline}</p>}
                         {run.error && run.error !== run.headline && (
-                          <p className="text-[0.75rem] text-danger">{run.error}</p>
+                          <p className="text-[0.75rem] text-error">{run.error}</p>
                         )}
                         {run.artifactId && (
                           <div className="pt-0.5">

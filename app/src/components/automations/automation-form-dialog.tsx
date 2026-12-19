@@ -20,6 +20,9 @@ import {
 } from "@shared/automation-schedule";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Input, Select, Textarea } from "@/components/ui/input";
+import { Tabs } from "@/components/ui/tabs";
+import { Badge } from "@/components/ui/badge";
 import { useAvailableProviders } from "@/hooks/use-available-providers";
 import { useProviderModels } from "@/hooks/use-provider-models";
 import { useProjectsQuery } from "@/hooks/use-projects-query";
@@ -271,43 +274,44 @@ export function AutomationFormDialog({
         <form onSubmit={handleSubmit} className="mt-4 space-y-4 text-sm">
           <div>
             <label className="mb-1 block text-xs font-medium text-muted">Name</label>
-            <input
+            <Input
               type="text"
               required
               maxLength={100}
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Daily PR triage"
-              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text focus:border-accent focus:outline-none"
             />
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-medium text-muted">Project</label>
-              <select
+              <Select
+                inputSize="md"
                 value={projectId}
                 disabled={Boolean(editing)}
                 onChange={(e) => {
                   setProjectId(e.target.value);
                   setCheckoutPath("");
                 }}
-                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text focus:border-accent focus:outline-none disabled:opacity-60"
+                className="!w-full disabled:opacity-60"
               >
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             <div>
               <label className="mb-1 block text-xs font-medium text-muted">Checkout</label>
-              <select
+              <Select
+                inputSize="md"
                 value={checkoutPath}
                 onChange={(e) => setCheckoutPath(e.target.value)}
-                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text focus:border-accent focus:outline-none"
+                className="!w-full"
               >
                 <option value="">Main checkout</option>
                 {checkouts
@@ -317,7 +321,7 @@ export function AutomationFormDialog({
                       Worktree: {c.branch} ({c.path.split("/").pop()})
                     </option>
                   ))}
-              </select>
+              </Select>
             </div>
           </div>
 
@@ -326,10 +330,11 @@ export function AutomationFormDialog({
               <label className="mb-1 block text-xs font-medium text-muted">
                 Workstream (optional — shares README, STATUS & artifacts across runs)
               </label>
-              <select
+              <Select
+                inputSize="md"
                 value={workstreamId}
                 onChange={(e) => setWorkstreamId(e.target.value)}
-                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text focus:border-accent focus:outline-none"
+                className="!w-full"
               >
                 <option value="">None</option>
                 {workstreams
@@ -339,7 +344,7 @@ export function AutomationFormDialog({
                       {w.name}
                     </option>
                   ))}
-              </select>
+              </Select>
             </div>
           )}
 
@@ -347,13 +352,12 @@ export function AutomationFormDialog({
             <label className="mb-1 block text-xs font-medium text-muted">
               Instructions / Prompt
             </label>
-            <textarea
+            <Textarea
               required
               rows={4}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               placeholder="What should the agent inspect, review, or publish on each run?"
-              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text focus:border-accent focus:outline-none"
             />
           </div>
 
@@ -363,37 +367,30 @@ export function AutomationFormDialog({
               <Calendar size={12} />
               Schedule
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {(
-                [
-                  ["daily", "Daily"],
-                  ["weekdays", "Weekdays"],
-                  ["weekly", "Weekly"],
-                  ["interval", "Interval"],
-                  ["once", "One-shot"],
-                  ["cron", "Cron"],
-                ] as const
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setPresetMode(mode)}
-                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                    presetMode === mode
-                      ? "bg-accent text-white"
-                      : "bg-surface text-muted hover:bg-surface-hover hover:text-text"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <Tabs.Root value={presetMode} onValueChange={(v) => setPresetMode(v as PresetMode)}>
+              <Tabs.List className="w-fit flex-wrap">
+                {(
+                  [
+                    ["daily", "Daily"],
+                    ["weekdays", "Weekdays"],
+                    ["weekly", "Weekly"],
+                    ["interval", "Interval"],
+                    ["once", "One-shot"],
+                    ["cron", "Cron"],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <Tabs.Tab key={mode} value={mode}>
+                    {label}
+                  </Tabs.Tab>
+                ))}
+              </Tabs.List>
+            </Tabs.Root>
 
             {(presetMode === "daily" || presetMode === "weekdays" || presetMode === "weekly") && (
               <div className="flex flex-wrap items-center gap-3">
                 <div className="flex items-center gap-1.5">
                   <label className="text-xs text-muted">Time</label>
-                  <input
+                  <Input
                     type="time"
                     value={`${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`}
                     onChange={(e) => {
@@ -401,24 +398,23 @@ export function AutomationFormDialog({
                       if (Number.isInteger(h)) setHour(h);
                       if (Number.isInteger(m)) setMinute(m);
                     }}
-                    className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-sm text-text"
+                    inputSize="sm"
+                    className="!w-auto"
                   />
                 </div>
                 {presetMode === "weekly" && (
                   <div className="flex flex-wrap gap-1">
                     {DAYS.map((d) => (
-                      <button
+                      <Button
                         key={d.value}
                         type="button"
+                        size="sm"
+                        toggled={daysOfWeek.includes(d.value)}
+                        aria-pressed={daysOfWeek.includes(d.value)}
                         onClick={() => toggleDay(d.value)}
-                        className={`rounded-md px-2 py-1 text-xs font-medium ${
-                          daysOfWeek.includes(d.value)
-                            ? "bg-accent/20 text-accent"
-                            : "bg-surface text-muted hover:text-text"
-                        }`}
                       >
                         {d.label}
-                      </button>
+                      </Button>
                     ))}
                   </div>
                 )}
@@ -428,35 +424,36 @@ export function AutomationFormDialog({
             {presetMode === "interval" && (
               <div className="flex items-center gap-2">
                 <span className="text-xs text-muted">Every</span>
-                <input
+                <Input
                   type="number"
                   min={5}
                   max={525600}
                   value={everyMinutes}
                   onChange={(e) => setEveryMinutes(Math.max(5, Number(e.target.value) || 5))}
-                  className="w-24 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-sm text-text"
+                  inputSize="sm"
+                  className="!w-24"
                 />
                 <span className="text-xs text-muted">minutes (min 5)</span>
               </div>
             )}
 
             {presetMode === "once" && (
-              <input
+              <Input
                 type="datetime-local"
                 value={onceLocal}
                 onChange={(e) => setOnceLocal(e.target.value)}
-                className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-sm text-text"
+                className="!w-auto"
               />
             )}
 
             {presetMode === "cron" && (
               <div>
-                <input
+                <Input
                   type="text"
                   value={cronExpr}
                   onChange={(e) => setCronExpr(e.target.value)}
                   placeholder="0 9 * * 1-5"
-                  className="w-full rounded-lg border border-border bg-surface px-3 py-1.5 font-mono text-sm text-text"
+                  className="font-mono"
                 />
                 <p className="mt-1 text-xs text-muted">
                   5-field POSIX cron: minute hour day month weekday
@@ -467,24 +464,25 @@ export function AutomationFormDialog({
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-1.5">
                 <label className="text-muted">Timezone</label>
-                <input
+                <Input
                   type="text"
                   value={timezone}
                   onChange={(e) => setTimezone(e.target.value)}
-                  className="w-44 rounded-md border border-border bg-surface px-2 py-1 text-xs text-text"
+                  inputSize="sm"
+                  className="!w-44"
                 />
               </div>
             </div>
 
             {schedulePreview.error ? (
-              <p className="text-xs text-danger">{schedulePreview.error}</p>
+              <p className="text-xs text-error">{schedulePreview.error}</p>
             ) : (
               schedulePreview.runs.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
                   <Clock size={12} className="shrink-0" />
                   <span>Next:</span>
-                  {schedulePreview.runs.map((ts, idx) => (
-                    <span key={ts} className="rounded bg-surface px-1.5 py-0.5 text-text/90">
+                  {schedulePreview.runs.map((ts) => (
+                    <Badge key={ts} size="sm">
                       {new Intl.DateTimeFormat(undefined, {
                         month: "short",
                         day: "numeric",
@@ -492,8 +490,7 @@ export function AutomationFormDialog({
                         minute: "2-digit",
                         timeZone: timezone,
                       }).format(new Date(ts))}
-                      {idx < schedulePreview.runs.length - 1 ? "" : ""}
-                    </span>
+                    </Badge>
                   ))}
                 </div>
               )
@@ -504,27 +501,29 @@ export function AutomationFormDialog({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-muted">Provider</label>
-              <select
+              <Select
+                inputSize="md"
                 value={provider}
                 onChange={(e) => {
                   setProvider(e.target.value as ProviderKind);
                   setModel("");
                 }}
-                className="w-full rounded-lg border border-border bg-surface px-2.5 py-2 text-sm text-text"
+                className="!w-full"
               >
                 {providers.map((p) => (
                   <option key={p.provider} value={p.provider}>
                     {p.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-muted">Model</label>
-              <select
+              <Select
+                inputSize="md"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                className="w-full rounded-lg border border-border bg-surface px-2.5 py-2 text-sm text-text"
+                className="!w-full"
               >
                 <option value="">Provider default</option>
                 {availableProviderModels.map((m) => (
@@ -532,21 +531,22 @@ export function AutomationFormDialog({
                     {m.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-muted">Access mode</label>
-              <select
+              <Select
+                inputSize="md"
                 value={runtimeMode}
                 onChange={(e) => setRuntimeMode(e.target.value as ProviderRuntimeMode)}
-                className="w-full rounded-lg border border-border bg-surface px-2.5 py-2 text-sm text-text"
+                className="!w-full"
               >
                 {offeredModes.map((mode) => (
                   <option key={mode} value={mode}>
                     {capabilities.runtimeModes?.[mode]?.label ?? mode}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           </div>
 
@@ -566,21 +566,22 @@ export function AutomationFormDialog({
               <label className="mb-1 block text-xs font-medium text-muted">
                 Push notifications
               </label>
-              <select
+              <Select
+                inputSize="md"
                 value={pushPolicy}
                 onChange={(e) => setPushPolicy(e.target.value as AutomationPushPolicy)}
-                className="w-full rounded-lg border border-border bg-surface px-2.5 py-2 text-sm text-text"
+                className="!w-full"
               >
                 <option value="attention">When attention needed or error</option>
                 <option value="always">Every run</option>
                 <option value="off">Push off (errors still surface in Inbox)</option>
-              </select>
+              </Select>
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-muted">
                 Active timeout (minutes, max 240)
               </label>
-              <input
+              <Input
                 type="number"
                 min={1}
                 max={240}
@@ -588,12 +589,11 @@ export function AutomationFormDialog({
                 onChange={(e) =>
                   setTimeoutMinutes(Math.max(1, Math.min(240, Number(e.target.value) || 60)))
                 }
-                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text"
               />
             </div>
           </div>
 
-          {submitError && <p className="text-xs text-danger">{submitError}</p>}
+          {submitError && <p className="text-xs text-error">{submitError}</p>}
 
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>

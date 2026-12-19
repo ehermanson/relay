@@ -8,6 +8,10 @@ import { formatAutomationSchedule } from "@shared/automation-schedule";
 import { SidebarToggle, ViewHeader } from "@/components/ui/view-header";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+import { Tabs } from "@/components/ui/tabs";
+import { Select } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { RunStatusBadge } from "@/components/automations/run-status-badge";
 import { AutomationFormDialog } from "@/components/automations/automation-form-dialog";
 import { useAutomations, useAutomationMutations } from "@/hooks/use-automations";
 import { useProjectsQuery } from "@/hooks/use-projects-query";
@@ -26,16 +30,6 @@ function formatTimestamp(ms: number | null | undefined, tz?: string): string {
   } catch {
     return new Date(ms).toLocaleString();
   }
-}
-
-function statusPillClass(status: string, outcome?: string | null): string {
-  if (status === "running" || status === "queued") return "bg-accent/15 text-accent";
-  if (status === "failed" || status === "interrupted" || outcome === "error") {
-    return "bg-danger/15 text-danger";
-  }
-  if (outcome === "attention") return "bg-warning/15 text-warning";
-  if (status === "completed") return "bg-success/15 text-success";
-  return "bg-surface-hover text-muted";
 }
 
 export function AutomationsPage() {
@@ -132,13 +126,9 @@ export function AutomationsPage() {
               </span>
             </div>
             {budget && (
-              <span
-                className={`shrink-0 rounded-full px-2 py-0.5 font-medium ${
-                  budget.exhausted ? "bg-warning/15 text-warning" : "bg-surface text-muted"
-                }`}
-              >
+              <Badge variant={budget.exhausted ? "warning" : "default"}>
                 Today: {budget.used} / {budget.limit} runs
-              </span>
+              </Badge>
             )}
           </div>
 
@@ -164,44 +154,18 @@ export function AutomationsPage() {
 
           {/* Filter & tab bar */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div
-              role="tablist"
-              className="flex rounded-lg border border-border bg-surface/60 p-0.5 text-[0.8125rem]"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === "project"}
-                onClick={() => setTab("project")}
-                className={`rounded-md px-3 py-1 font-medium transition-colors ${
-                  tab === "project"
-                    ? "bg-surface-hover text-text-bright shadow-sm"
-                    : "text-muted hover:text-text"
-                }`}
-              >
-                Standing ({projectCount})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === "followup"}
-                onClick={() => setTab("followup")}
-                className={`rounded-md px-3 py-1 font-medium transition-colors ${
-                  tab === "followup"
-                    ? "bg-surface-hover text-text-bright shadow-sm"
-                    : "text-muted hover:text-text"
-                }`}
-              >
-                Follow-ups ({followupCount})
-              </button>
-            </div>
+            <Tabs.Root value={tab} onValueChange={(v) => setTab(v as "project" | "followup")}>
+              <Tabs.List>
+                <Tabs.Tab value="project">Standing ({projectCount})</Tabs.Tab>
+                <Tabs.Tab value="followup">Follow-ups ({followupCount})</Tabs.Tab>
+              </Tabs.List>
+            </Tabs.Root>
 
             {projects.length > 1 && (
-              <select
+              <Select
                 aria-label="Filter by project"
                 value={projectFilter}
                 onChange={(e) => setProjectFilter(e.target.value)}
-                className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-[0.8125rem] text-text"
               >
                 <option value="">All projects</option>
                 {projects.map((p) => (
@@ -209,7 +173,7 @@ export function AutomationsPage() {
                     {p.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             )}
           </div>
 
@@ -270,30 +234,18 @@ export function AutomationsPage() {
                           >
                             {auto.name}
                           </Link>
-                          {auto.projectName && (
-                            <span className="rounded-full bg-surface px-2 py-0.5 text-[0.75rem] text-muted">
-                              {auto.projectName}
-                            </span>
-                          )}
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[0.75rem] font-medium ${
-                              auto.enabled
-                                ? "bg-accent/15 text-accent"
-                                : "bg-surface-hover text-muted"
-                            }`}
-                          >
+                          {auto.projectName && <Badge>{auto.projectName}</Badge>}
+                          <Badge variant={auto.enabled ? "success" : "default"}>
                             {auto.enabled ? "Active" : "Paused"}
-                          </span>
+                          </Badge>
                           {latest && (
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[0.75rem] font-medium ${statusPillClass(latest.status, latest.outcome)}`}
-                            >
+                            <RunStatusBadge status={latest.status} outcome={latest.outcome}>
                               {latest.status === "completed" && latest.outcome
                                 ? latest.outcome === "quiet"
                                   ? "Last: Quiet"
                                   : "Last: Attention"
                                 : `Last: ${latest.status}`}
-                            </span>
+                            </RunStatusBadge>
                           )}
                         </div>
 
@@ -347,12 +299,12 @@ export function AutomationsPage() {
                         )}
                         <Button
                           size="sm"
-                          variant="ghost"
+                          variant="danger"
                           disabled={remove.isPending}
                           onClick={() => handleDelete(auto)}
                           title={auto.kind === "followup" ? "Cancel follow-up" : "Delete"}
                         >
-                          <Trash2 size={14} className="text-muted hover:text-danger" />
+                          <Trash2 size={14} />
                         </Button>
                       </div>
                     </div>
