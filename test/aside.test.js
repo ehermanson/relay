@@ -322,7 +322,8 @@ describe("aside provider sessions", () => {
       assert.equal(options.forkSession, true);
       assert.equal(options.resumeSessionAt, "uuid-9");
       // Never plan mode: its workflow prompt contradicts the aside instructions.
-      assert.equal(options.permissionMode, undefined);
+      // Named explicitly: an omitted mode would defer to the user's settings.
+      assert.equal(options.permissionMode, "default");
       for (const tool of ["Edit", "Write", "ExitPlanMode", "Agent", "mcp__relay__delegate_task"]) {
         assert.ok(options.disallowedTools.includes(tool), tool);
       }

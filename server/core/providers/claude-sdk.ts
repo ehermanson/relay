@@ -71,6 +71,8 @@ import {
   type UserMessageOrigin,
 } from "#core/agent-messages.js";
 import { buildSessionInitEvent } from "#core/session-init.js";
+import { getInstalledVersion } from "#core/provider-versions.js";
+import { compareSemver } from "#core/semver.js";
 import {
   RELAY_MCP_CLAUDE_TOOL_PREFIX,
   RELAY_MCP_SERVER_NAME,
@@ -184,9 +186,10 @@ interface QueryHandle extends AsyncIterable<SDKMessageBase> {
   interrupt(opts?: { cancel_queued?: boolean }): Promise<void>;
   /** Stop one background task by its `task_id`; emits a 'stopped' task_notification. */
   stopTask?(taskId: string): Promise<void>;
+  /** Resolves with the mode now in effect (SDK >= 0.3.332), which can differ from the one asked for. */
   setPermissionMode(
     mode: "default" | "acceptEdits" | "bypassPermissions" | "plan" | "dontAsk" | "auto",
-  ): Promise<void>;
+  ): Promise<{ mode?: string } | undefined | void>;
   setModel(model?: string): Promise<void>;
   setMaxThinkingTokens(maxThinkingTokens: number | null): Promise<void>;
   applyFlagSettings(settings: Record<string, unknown>): Promise<void>;
@@ -268,6 +271,10 @@ interface SDKOptions {
         excludeDynamicSections?: boolean;
       };
   pathToClaudeCodeExecutable?: string;
+  /** How inline `settings` reach Claude Code: stdin (`initialize`, CLI >= 2.1.327) or `--settings`. */
+  settingsDelivery?: "argv" | "initialize";
+  /** How `mcpServers` reach Claude Code: stdin (`initialize`, CLI >= 2.1.326) or `--mcp-config`. */
+  mcpServersDelivery?: "argv" | "initialize";
 }
 
 type QueryFn = (params: {
@@ -517,6 +524,53 @@ function resolveClaudeExecutablePath(): string | undefined {
 }
 
 /**
+ * Oldest Claude Code that reads inline settings and MCP servers from the
+ * initialize request on stdin (settings need 2.1.327, MCP servers 2.1.326).
+ */
+const STDIN_DELIVERY_MIN_CLI_VERSION = "2.1.327";
+
+/** `--version` of each system CLI path, probed in the background. */
+const claudeCliVersions = new Map<string, string | null | Promise<void>>();
+
+/** Start a `--version` probe for this CLI unless one is known or running. */
+function primeClaudeCliVersion(binary: string): void {
+  if (claudeCliVersions.has(binary)) return;
+  claudeCliVersions.set(
+    binary,
+    getInstalledVersion(binary).then((version) => {
+      claudeCliVersions.set(binary, version);
+    }),
+  );
+}
+
+/**
+ * Executable options shared by every SDK spawn. Settings and MCP servers go
+ * over stdin when the CLI can read them there, which keeps them (and any
+ * credentials in `env`/`headers`) off the command line and silences the SDK's
+ * deprecation of the implicit `argv` default. An older CLI, or one whose
+ * version isn't known yet (the first spawn after start), keeps `argv`: under
+ * `initialize` an old CLI fails at startup. The bundled CLI always qualifies.
+ */
+function claudeExecutableOptions(): Pick<
+  SDKOptions,
+  "pathToClaudeCodeExecutable" | "settingsDelivery" | "mcpServersDelivery"
+> {
+  const binary = resolveClaudeExecutablePath();
+  if (!binary) return { settingsDelivery: "initialize", mcpServersDelivery: "initialize" };
+  primeClaudeCliVersion(binary);
+  const version = claudeCliVersions.get(binary);
+  const delivery =
+    typeof version === "string" && compareSemver(version, STDIN_DELIVERY_MIN_CLI_VERSION) >= 0
+      ? "initialize"
+      : "argv";
+  return {
+    pathToClaudeCodeExecutable: binary,
+    settingsDelivery: delivery,
+    mcpServersDelivery: delivery,
+  };
+}
+
+/**
  * Per-config-dir cache of what the SDK discovered for one account: the model
  * list (with the time it was last probed and any in-flight refresh), the raw
  * accountInfo() payload, and the get_usage rate-limit snapshot. Keyed by the
@@ -748,7 +802,7 @@ export function fetchClaudeUsage(
     const mode = claudeConfigDirEnvMode(configDir);
     const warm = await cachedStartupFn({
       options: {
-        pathToClaudeCodeExecutable: resolveClaudeExecutablePath(),
+        ...claudeExecutableOptions(),
         env: buildClaudeSpawnEnv(configDir, process.env, mode) as Record<
           string,
           string | undefined
@@ -937,7 +991,7 @@ export function refreshSdkDiscoveredModelsIfStale(
     try {
       const warm = await cachedStartupFn({
         options: {
-          pathToClaudeCodeExecutable: resolveClaudeExecutablePath(),
+          ...claudeExecutableOptions(),
           env: buildClaudeSpawnEnv(configDir) as Record<string, string | undefined>,
         },
         initializeTimeoutMs: 30_000,
@@ -1138,7 +1192,7 @@ async function inspectClaudeLogin(
   if (!cachedStartupFn) throw new Error("Claude SDK not initialized");
   const warm = await cachedStartupFn({
     options: {
-      pathToClaudeCodeExecutable: resolveClaudeExecutablePath(),
+      ...claudeExecutableOptions(),
       env: buildClaudeSpawnEnv(configDir, process.env, mode) as Record<string, string | undefined>,
     },
     initializeTimeoutMs: 30_000,
@@ -1437,7 +1491,7 @@ class ClaudeSdkSessionImpl extends EventEmitter implements ClaudeSdkSession {
         string,
         string | undefined
       >,
-      pathToClaudeCodeExecutable: resolveClaudeExecutablePath(),
+      ...claudeExecutableOptions(),
     };
     // A read-only aside gets no extra writable directory.
     if (options.additionalDirectories?.length && !options.readOnly) {
@@ -1450,10 +1504,12 @@ class ClaudeSdkSessionImpl extends EventEmitter implements ClaudeSdkSession {
     // Relay's MCP server. The system prompt append isn't persisted in the
     // transcript, so the orchestration guidance rides along on every start,
     // resumes included — unlike the one-shot bootstrap context.
-    // The SDK serializes `mcpServers` into a `--mcp-config <json>` argument,
-    // which any local user can read with `ps`. So the header carries only an
-    // env reference (Claude Code expands `${VAR}` in MCP config) and the token
-    // itself rides in the child env, like Codex's `bearer_token_env_var`.
+    // With an older CLI the SDK serializes `mcpServers` into a `--mcp-config
+    // <json>` argument, which any local user can read with `ps` (newer CLIs
+    // get it over stdin; see claudeExecutableOptions). So the header carries
+    // only an env reference (Claude Code expands `${VAR}` in MCP config) and
+    // the token itself rides in the child env, like Codex's
+    // `bearer_token_env_var`.
     this.relayMcpEnabled = !!options.relayMcp;
     if (options.relayMcp) {
       sdkOptions.env = { ...sdkOptions.env, [RELAY_MCP_TOKEN_ENV]: options.relayMcp.token };
@@ -1517,7 +1573,18 @@ class ClaudeSdkSessionImpl extends EventEmitter implements ClaudeSdkSession {
       sdkOptions.permissionMode = "bypassPermissions";
     } else if (this._runtimeMode === "auto") {
       sdkOptions.permissionMode = "auto";
+    } else {
+      // Always name the mode: an omitted permissionMode
+      // defers to the user's settings (`permissions.defaultMode`), which could
+      // run an approval-required chat as acceptEdits or bypassPermissions.
+      sdkOptions.permissionMode = "default";
     }
+
+    // Claude Code refuses a later switch to bypassPermissions unless the
+    // session was launched allowing it, and Relay lets the user switch a chat
+    // to Full access mid-conversation. This only permits the switch; the chat
+    // still starts in the mode above. Asides never switch modes.
+    if (!options.readOnly) sdkOptions.allowDangerouslySkipPermissions = true;
 
     // Always set canUseTool so we can toggle bypass at runtime.
     // When bypass is on, the callback auto-approves everything.
@@ -1700,7 +1767,8 @@ class ClaudeSdkSessionImpl extends EventEmitter implements ClaudeSdkSession {
       } else {
         // `null` turns ultracode off; the effort below then replaces its own.
         flagUpdates.ultracode = null;
-        flagUpdates.effortLevel = modelOptions.reasoningEffort || undefined;
+        // `null` clears a previous level (applyFlagSettings rejects other invalid values).
+        flagUpdates.effortLevel = modelOptions.reasoningEffort || null;
       }
     }
     if ("fastMode" in modelOptions) {
@@ -1740,9 +1808,21 @@ class ClaudeSdkSessionImpl extends EventEmitter implements ClaudeSdkSession {
           : mode === "auto"
             ? "auto"
             : "default";
-    this.query.setPermissionMode(permissionMode).catch((err) => {
-      this.logger.warn(`[SdkSession] setPermissionMode error: ${err}`);
-    });
+    this.query
+      .setPermissionMode(permissionMode)
+      .then((result) => {
+        // The CLI answers with the mode now in effect, which can differ from
+        // the one asked for (e.g. managed settings forbid bypassPermissions).
+        const effective = result && typeof result === "object" ? result.mode : undefined;
+        if (effective && effective !== permissionMode) {
+          this.logger.warn(
+            `[SdkSession] Asked for permission mode ${permissionMode}, Claude Code runs ${effective}`,
+          );
+        }
+      })
+      .catch((err) => {
+        this.logger.warn(`[SdkSession] setPermissionMode error: ${err}`);
+      });
     // When switching to full-access, auto-approve any pending permission so the
     // session doesn't stay blocked waiting on a prompt the user already
     // resolved by escalating.
@@ -2596,6 +2676,12 @@ class ClaudeSdkSessionImpl extends EventEmitter implements ClaudeSdkSession {
     // Handle error results
     if (msg.subtype !== "success") {
       const errors = msg.errors as string[] | undefined;
+      // Claude Code refused to start (sign-in, managed settings, missing
+      // worktree, ...). `errors` already carries its explanation and fix.
+      const startupFailure = msg.startup_failure_reason as string | undefined;
+      if (startupFailure) {
+        this.logger.warn(`[SdkSession] Claude Code refused to start: ${startupFailure}`);
+      }
       const stderr = errors?.join("\n") || undefined;
       if (stderr) {
         const exit: ExitMessage = {
