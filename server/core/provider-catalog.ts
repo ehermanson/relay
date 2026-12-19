@@ -285,6 +285,7 @@ export const DEFAULT_PROVIDER_CAPABILITIES: Record<ProviderKind, ProviderCapabil
     },
     reasoningEffortLevels: EXTENDED_EFFORTS,
     composerHints: { helpText: "Use @ for files and / for commands and skills" },
+    skillCatalog: { invocationPrefix: "/", plugins: true },
     supportsAgentActivity: true,
     perTaskStop: true,
     supportsRelayOrchestration: true,
@@ -334,6 +335,7 @@ export const DEFAULT_PROVIDER_CAPABILITIES: Record<ProviderKind, ProviderCapabil
     },
     reasoningEffortLevels: STANDARD_EFFORTS,
     composerHints: { helpText: "Use @ for files, / for commands, and $ for skills" },
+    skillCatalog: { invocationPrefix: "$", plugins: true },
     supportsAgentActivity: true,
     supportsRelayOrchestration: true,
     supportsAside: true,
@@ -376,6 +378,7 @@ export const DEFAULT_PROVIDER_CAPABILITIES: Record<ProviderKind, ProviderCapabil
     supportsTitleUpdates: true,
     reasoningEffortLevels: ANTIGRAVITY_EFFORTS_EXTENDED,
     composerHints: { helpText: "Use @ for files and / for commands and skills" },
+    skillCatalog: { invocationPrefix: "/" },
     supportsAgentActivity: true,
     supportsRelayOrchestration: true,
     runtimeModes: {

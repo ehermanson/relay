@@ -118,7 +118,6 @@ function ProjectLayout() {
 
   const planCount = artifacts.plans.length;
   const taskCount = artifacts.tasks?.length ?? 0;
-  const skillCount = artifacts.skills.length;
 
   const ctxValue = { artifacts };
 
@@ -197,15 +196,12 @@ function ProjectLayout() {
               count={taskCount}
             />
           )}
-          {skillCount > 0 && (
-            <NavTab
-              to="/projects/$projectId/skills"
-              params={{ projectId }}
-              active={isSkillsTab}
-              label="Skills"
-              count={skillCount}
-            />
-          )}
+          <NavTab
+            to="/projects/$projectId/skills"
+            params={{ projectId }}
+            active={isSkillsTab}
+            label="Skills"
+          />
           <NavTab
             to="/projects/$projectId/settings"
             params={{ projectId }}

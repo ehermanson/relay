@@ -278,6 +278,8 @@ export interface ProviderSkill {
   path?: string;
   source?: SkillInfo["source"];
   invocationPrefix?: ProviderSkillInvocationPrefix;
+  /** Plugin that ships this skill (provider-native id, e.g. Codex `name@marketplace`). */
+  pluginId?: string;
 }
 
 export interface ProviderGlobalState {
@@ -453,6 +455,13 @@ export interface ProviderCapabilities {
    * UI verbatim — the UI must NOT branch on provider name to derive it.
    */
   composerHints?: { helpText: string };
+  /**
+   * How this provider's skills are listed and invoked. `invocationPrefix` is
+   * what the user types before a skill name (`/` Claude, `$` Codex); absent =
+   * skills are only picked automatically. `plugins` = the provider reports
+   * installed plugins for the Skills & Plugins catalog.
+   */
+  skillCatalog?: { invocationPrefix?: "/" | "$"; plugins?: boolean };
   /**
    * The provider reports delegated agent work (subagents / teammates) through
    * Relay's shared agent contract: `agent_update` messages plus `agentId`

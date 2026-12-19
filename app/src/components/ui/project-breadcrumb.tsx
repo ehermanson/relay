@@ -37,7 +37,6 @@ export function ProjectBreadcrumb({ projectId, label, mobile = false }: ProjectB
 
   const planCount = ctx?.artifacts.plans.length ?? 0;
   const taskCount = ctx?.artifacts.tasks?.length ?? 0;
-  const skillCount = ctx?.artifacts.skills.length ?? 0;
 
   const items: {
     label: string;
@@ -60,8 +59,6 @@ export function ProjectBreadcrumb({ projectId, label, mobile = false }: ProjectB
       label: "Skills",
       icon: Zap,
       to: `/projects/${projectId}/skills`,
-      count: skillCount,
-      requireCount: true,
     },
     {
       label: "Chats",

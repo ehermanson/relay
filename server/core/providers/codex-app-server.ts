@@ -89,6 +89,14 @@ import {
   sanitizeCodexCollabRaw,
 } from "#core/providers/codex-agent-activity.js";
 import { mergeAgentInfo } from "#core/agent-info.js";
+import {
+  compareCatalogPlugins,
+  compareCatalogSkills,
+  normalizeCatalogScope,
+  type CatalogPlugin,
+  type CatalogSkill,
+  type ProviderSkillCatalog,
+} from "#core/skill-catalog.js";
 
 /** Lifecycles a child cannot leave by merely finishing a turn. */
 const TERMINAL_AGENT_LIFECYCLES = new Set<AgentInfo["status"]>(["completed", "failed", "stopped"]);
@@ -803,18 +811,35 @@ function buildRateLimitWindow(
     : undefined;
 }
 
+/**
+ * Raw skill entries from a `skills/list` result for `cwd`, shared by the live
+ * snapshot and the catalog. Reads the bucket for `cwd` (or the only bucket,
+ * since Codex may report the path in a normalized form), else a top-level
+ * `skills` array. `[]` = a well-formed empty answer; `undefined` = a payload
+ * Relay doesn't recognize (no knowledge, not "no skills").
+ */
+function extractCodexSkillEntries(result: unknown, cwd: string): unknown[] | undefined {
+  const payload = asRecord(result);
+  if (Array.isArray(payload?.data)) {
+    const buckets = payload.data;
+    const bucket = asRecord(
+      buckets.find((value) => asRecord(value)?.cwd === cwd) ??
+        (buckets.length === 1 ? buckets[0] : undefined),
+    );
+    if (Array.isArray(bucket?.skills)) return bucket.skills;
+    if (Array.isArray(payload.skills)) return payload.skills;
+    return [];
+  }
+  if (Array.isArray(payload?.skills)) return payload.skills;
+  return undefined;
+}
+
 export function normalizeCodexSkillsSnapshot(
   result: unknown,
   cwd: string,
 ): ProviderSkill[] | undefined {
-  const payload = asRecord(result);
-  const buckets = Array.isArray(payload?.data) ? payload.data : [];
-  const matchingBucket = buckets.find((value) => asRecord(value)?.cwd === cwd);
-  const bucket = asRecord(matchingBucket);
-  const rawSkills =
-    (Array.isArray(bucket?.skills) ? bucket.skills : null) ??
-    (Array.isArray(payload?.skills) ? payload.skills : null) ??
-    [];
+  const rawSkills = extractCodexSkillEntries(result, cwd);
+  if (!rawSkills) return undefined;
 
   const skills = rawSkills.flatMap((value) => {
     const skill = asRecord(value);
@@ -837,12 +862,15 @@ export function normalizeCodexSkillsSnapshot(
         enabled: typeof skill.enabled === "boolean" ? skill.enabled : true,
         ...(getString(skill.scope) ? { scope: getString(skill.scope) } : {}),
         ...(getString(skill.path) ? { path: getString(skill.path) } : {}),
+        ...(getString(skill.pluginId) ? { pluginId: getString(skill.pluginId) } : {}),
         invocationPrefix: "$",
       } satisfies ProviderSkill,
     ];
   });
 
-  return skills.length ? skills : undefined;
+  // A well-formed answer with no skills is a real (empty) list that must
+  // replace a stale one; only an unrecognized payload means "no knowledge".
+  return skills;
 }
 
 // =============================================================================
@@ -1415,7 +1443,7 @@ export class CodexAppServerSession extends EventEmitter implements ProviderSessi
     void this.sendRpc("skills/list", { cwds: [this.cwd] })
       .then((result) => {
         const skills = normalizeCodexSkillsSnapshot(result, this.cwd);
-        if (!skills?.length) return;
+        if (!skills) return;
         this.emit("systemEvent", {
           type: "system_event",
           event: "provider_status",
@@ -3098,15 +3126,28 @@ export class CodexAppServerSession extends EventEmitter implements ProviderSessi
   }
 }
 
-export async function fetchCodexProviderGlobalStateSnapshot({
-  cwd,
-  logger,
-  processTimeout = 10_000,
-  spawnProcess = spawn,
-  codexPath = findCodexBinary() ?? "codex",
-  codexHome,
-  rateLimitsOnly = false,
-}: CodexProviderGlobalStateSnapshotOptions): Promise<import("#core/types.js").ProviderGlobalState> {
+/** A short-lived `codex app-server` for one-off reads (no thread is started). */
+interface CodexColdRpc {
+  /** Send a request; rejects on RPC error, process exit, or the overall timeout. */
+  request(method: string, params: unknown): Promise<unknown>;
+}
+
+/**
+ * Spawn a cold `codex app-server`, initialize it, run `fn`, and always stop
+ * the process. Every request races one overall timeout of `processTimeout`.
+ */
+async function withCodexColdRpc<T>(
+  {
+    cwd,
+    logger,
+    processTimeout = 10_000,
+    spawnProcess = spawn,
+    codexPath = findCodexBinary() ?? "codex",
+    codexHome,
+    timeoutMessage = "Timed out fetching Codex global state",
+  }: Omit<CodexProviderGlobalStateSnapshotOptions, "rateLimitsOnly"> & { timeoutMessage?: string },
+  fn: (rpc: CodexColdRpc) => Promise<T>,
+): Promise<T> {
   const child = spawnProcess(codexPath, ["app-server", "--listen", "stdio://"], {
     cwd,
     env: buildCodexSpawnEnv(codexHome),
@@ -3208,10 +3249,7 @@ export async function fetchCodexProviderGlobalStateSnapshot({
 
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timeoutHandle = setTimeout(
-      () => reject(new Error("Timed out fetching Codex global state")),
-      processTimeout,
-    );
+    timeoutHandle = setTimeout(() => reject(new Error(timeoutMessage)), processTimeout);
   });
   // Every consumer races against it; nothing may be left unhandled once we return.
   timeout.catch(() => {});
@@ -3225,19 +3263,153 @@ export async function fetchCodexProviderGlobalStateSnapshot({
       timeout,
     ]);
     sendNotification("initialized");
+    return await fn({
+      request: (method, params) => Promise.race([sendRpc(method, params), timeout]),
+    });
+  } finally {
+    clearTimeout(timeoutHandle);
+    closeChild();
+  }
+}
 
+/**
+ * Codex's Skills & Plugins catalog for one project and Codex home, read from
+ * a cold app-server: `skills/list` (every skill Codex would offer in `cwd`,
+ * with scope, enabled state and the plugin that ships it) and
+ * `plugin/installed` (installed plugins grouped by marketplace). Throws when
+ * the app-server can't answer; the caller falls back to the filesystem.
+ */
+export async function fetchCodexSkillCatalog(options: {
+  cwd: string;
+  logger: CoreConfig["logger"];
+  codexHome?: string;
+  processTimeout?: number;
+  spawnProcess?: SpawnFn;
+  codexPath?: string;
+}): Promise<ProviderSkillCatalog> {
+  return withCodexColdRpc(
+    { ...options, timeoutMessage: "Timed out reading Codex skills" },
+    async (rpc) => {
+      const [skillsResult, pluginsResult] = await Promise.all([
+        rpc.request("skills/list", { cwds: [options.cwd] }),
+        // Older Codex versions lack plugins; skills still stand on their own.
+        rpc.request("plugin/installed", { cwds: [options.cwd] }).catch((err: unknown) => {
+          options.logger.debug(`[CodexAppServer] plugin/installed unavailable: ${err}`);
+          return new PluginListError(err instanceof Error ? err.message : String(err));
+        }),
+      ]);
+      if (pluginsResult instanceof PluginListError) {
+        return {
+          ...normalizeCodexSkillCatalog(skillsResult, null, options.cwd),
+          warning: `Couldn't list plugins: ${pluginsResult.message}`,
+        };
+      }
+      return normalizeCodexSkillCatalog(skillsResult, pluginsResult, options.cwd);
+    },
+  );
+}
+
+class PluginListError extends Error {}
+
+/**
+ * Pure mapping of `skills/list` + `plugin/installed` results (exported for
+ * tests). Throws on an unrecognized `skills/list` payload so the caller falls
+ * back to the filesystem rather than reporting "no skills".
+ */
+export function normalizeCodexSkillCatalog(
+  skillsResult: unknown,
+  pluginsResult: unknown,
+  cwd: string,
+): ProviderSkillCatalog {
+  const rawSkills = extractCodexSkillEntries(skillsResult, cwd);
+  if (!rawSkills) throw new Error("Unrecognized skills/list response");
+  const skills: CatalogSkill[] = rawSkills.flatMap((value) => {
+    const skill = asRecord(value);
+    const name = getString(skill?.name);
+    if (!skill || !name) return [];
+    const iface = asRecord(skill.interface);
+    const pluginId = getString(skill.pluginId);
+    const description =
+      getString(skill.description) ??
+      getString(skill.shortDescription) ??
+      getString(iface?.shortDescription);
+    const displayName = getString(iface?.displayName);
+    return [
+      {
+        provider: "codex" as const,
+        kind: "skill" as const,
+        name,
+        ...(displayName ? { displayName } : {}),
+        ...(description ? { description } : {}),
+        scope: pluginId ? "plugin" : normalizeCatalogScope(getString(skill.scope)),
+        ...(pluginId ? { pluginId } : {}),
+        ...(getString(skill.path) ? { path: getString(skill.path) } : {}),
+        ...(typeof skill.enabled === "boolean" ? { enabled: skill.enabled } : {}),
+        invocation: `$${name}`,
+      },
+    ];
+  });
+
+  const itemCounts = new Map<string, number>();
+  for (const skill of skills) {
+    if (skill.pluginId) itemCounts.set(skill.pluginId, (itemCounts.get(skill.pluginId) ?? 0) + 1);
+  }
+  const marketplaces = asRecord(pluginsResult)?.marketplaces;
+  const plugins: CatalogPlugin[] = (Array.isArray(marketplaces) ? marketplaces : []).flatMap(
+    (value) => {
+      const marketplace = asRecord(value);
+      const marketplaceName = getString(marketplace?.name);
+      const entries = Array.isArray(marketplace?.plugins) ? marketplace.plugins : [];
+      return entries.flatMap((entry) => {
+        const plugin = asRecord(entry);
+        const id = getString(plugin?.id);
+        if (!plugin || !id || plugin.installed === false) return [];
+        const iface = asRecord(plugin.interface);
+        const version = getString(plugin.version) ?? getString(plugin.localVersion);
+        const description = getString(iface?.shortDescription);
+        const displayName = getString(iface?.displayName);
+        const disabledReason = getString(plugin.disabledReason);
+        return [
+          {
+            provider: "codex" as const,
+            id,
+            name: getString(plugin.name) ?? id.split("@")[0],
+            ...(displayName ? { displayName } : {}),
+            ...(description ? { description } : {}),
+            ...(version ? { version } : {}),
+            ...(marketplaceName ? { marketplace: marketplaceName } : {}),
+            ...(typeof plugin.enabled === "boolean" ? { enabled: plugin.enabled } : {}),
+            ...(disabledReason ? { disabledReason } : {}),
+            // Codex ships these with the CLI/app rather than the user installing them.
+            ...(marketplaceName === "openai-bundled" ? { builtin: true } : {}),
+            itemCount: itemCounts.get(id) ?? 0,
+          },
+        ];
+      });
+    },
+  );
+
+  return {
+    provider: "codex",
+    source: "provider",
+    skills: skills.sort(compareCatalogSkills),
+    plugins: plugins.sort(compareCatalogPlugins),
+  };
+}
+
+export async function fetchCodexProviderGlobalStateSnapshot({
+  rateLimitsOnly = false,
+  ...options
+}: CodexProviderGlobalStateSnapshotOptions): Promise<import("#core/types.js").ProviderGlobalState> {
+  return withCodexColdRpc(options, async (rpc) => {
     const skip = Promise.resolve(null);
     const [mcpResult, appResult, accountResult, rateLimitsResult] = await Promise.all([
+      rateLimitsOnly ? skip : rpc.request("mcpServerStatus/list", {}).catch(() => null),
+      rateLimitsOnly ? skip : rpc.request("app/list", {}).catch(() => null),
       rateLimitsOnly
         ? skip
-        : Promise.race([sendRpc("mcpServerStatus/list", {}), timeout]).catch(() => null),
-      rateLimitsOnly ? skip : Promise.race([sendRpc("app/list", {}), timeout]).catch(() => null),
-      rateLimitsOnly
-        ? skip
-        : Promise.race([sendRpc("account/read", { refreshToken: false }), timeout]).catch(
-            () => null,
-          ),
-      Promise.race([sendRpc("account/rateLimits/read", undefined), timeout]).catch(() => null),
+        : rpc.request("account/read", { refreshToken: false }).catch(() => null),
+      rpc.request("account/rateLimits/read", undefined).catch(() => null),
     ]);
 
     const appPayload = asRecord(appResult);
@@ -3268,10 +3440,7 @@ export async function fetchCodexProviderGlobalStateSnapshot({
       apps: getStringArray(appPayload?.apps ?? appPayload?.items ?? appResult),
       updatedAt: Date.now(),
     };
-  } finally {
-    clearTimeout(timeoutHandle);
-    closeChild();
-  }
+  });
 }
 
 // =============================================================================

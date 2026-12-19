@@ -49,7 +49,7 @@ Right now, the main supported providers are:
 - Follow delegated work: subagents show up as collapsed cards where they were spawned (name, model when known, status, result) and in an Agents sidecar. Its badge counts queued and running agents plus those requesting your input. Finished agents stay available in the panel. Agent-to-agent reports are never shown as your own messages.
 - Start a Code Review of a branch or of the files changed in a chat. It runs as a delegated child of the chat while you keep working, and its findings reach the chat only when you click Send to chat
 - Take a tangent ("btw") in an aside: a read-only fork of the chat that sees its full context, lives in the sidecar, and never adds to the main conversation (`/btw <message>` in the composer)
-- Browse project tasks, plans, installed skills, docs, and usage stats
+- Browse project tasks, plans, installed skills and plugins (per provider), docs, and usage stats
 - Set global defaults and project-specific instructions
 - See which MCP servers are available to a chat and manage supported Provider-global or project-scoped MCP configuration
 - Update an installed Relay build from the settings screen

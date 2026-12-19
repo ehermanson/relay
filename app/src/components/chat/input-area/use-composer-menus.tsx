@@ -381,10 +381,9 @@ export function useComposerMenus({
         ),
         ctx.commandQuery,
       ).map((skill) => {
-        const displayPrefix =
-          skill.invocationPrefix != null && skill.invocationPrefix === ctx.prefix
-            ? skill.invocationPrefix
-            : ctx.prefix;
+        // A skill is inserted with its own prefix: a Codex skill found by
+        // typing `/` still goes in as `$name`, which is what Codex invokes.
+        const displayPrefix = skill.invocationPrefix ?? ctx.prefix;
         const displayTitle = `${displayPrefix}${skill.name}`;
         return {
           key: `skill-${skill.name}`,

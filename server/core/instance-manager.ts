@@ -239,6 +239,7 @@ import {
   getRegisteredProviders,
   isProviderAvailable,
   listAvailableProviders,
+  listProviderSkillCatalog,
   parseTranscriptForProvider,
   probeProviderAccountIdentity,
   readAgentHistoryForProvider,
@@ -247,6 +248,7 @@ import {
   readSessionWorkingDirectoryForProvider,
   resolveManagedTranscriptPathForProvider,
 } from "#core/provider-registry.js";
+import type { SkillCatalogResponse } from "#core/skill-catalog.js";
 import { estimateRetainedBytes } from "#core/retained-size.js";
 import {
   buildAgentResultInfo,
@@ -1741,6 +1743,10 @@ export class ChatReadOnlyError extends Error {
     this.workingDirectory = workingDirectory;
   }
 }
+
+/** How long a Skills & Plugins catalog read is reused. */
+const SKILL_CATALOG_TTL_MS = 60_000;
+const SKILL_CATALOG_DEGRADED_TTL_MS = 10_000;
 
 export class InstanceManager extends EventEmitter {
   /**
@@ -8184,9 +8190,72 @@ export class InstanceManager extends EventEmitter {
    * account with no Claude login. Absent = the union across every account
    * root, default first — the single-account/legacy read.
    */
+  /**
+   * Recently read Skills & Plugins catalogs, keyed by project + the login
+   * dirs read (not the account id, so a replaced or removed login never
+   * serves the previous login's skills).
+   */
+  private readonly skillCatalogCache = new Map<
+    string,
+    { at: number; ttl: number; settled: boolean; result: Promise<SkillCatalogResponse> }
+  >();
+
+  /**
+   * The Skills & Plugins catalog for a project, as seen by each provider the
+   * account has a login for. Cached for a minute (`refresh` bypasses it, but
+   * joins a read already in flight) because reading it can spawn a
+   * short-lived provider process per provider; a degraded answer (a provider
+   * fell back or lost its plugin list) is kept only briefly. Null when the
+   * project is unknown.
+   */
+  getSkillCatalog(
+    projectId: string,
+    accountId: string | undefined,
+    options: { refresh?: boolean } = {},
+  ): Promise<SkillCatalogResponse> | null {
+    const project = this._projectManager.getProject(projectId);
+    if (!project) return null;
+    const targets = this.getAvailableProviders().flatMap(({ provider }) => {
+      const login = this.accounts.resolveLogin(accountId, provider);
+      return login.available ? [{ provider, configDir: login.configDir }] : [];
+    });
+    const key = [project.id, ...targets.map((t) => `${t.provider}=${t.configDir ?? ""}`)].join(
+      "\u0000",
+    );
+    const now = Date.now();
+    for (const [k, entry] of this.skillCatalogCache) {
+      if (entry.settled && now - entry.at >= entry.ttl) this.skillCatalogCache.delete(k);
+    }
+    const cached = this.skillCatalogCache.get(key);
+    if (cached && (!cached.settled || !options.refresh)) return cached.result;
+
+    const logger = this.baseConfig.logger;
+    const result = Promise.all(
+      targets.map(({ provider, configDir }) =>
+        listProviderSkillCatalog(provider, { cwd: project.directory, configDir, logger }),
+      ),
+    ).then((providers) => ({ providers, fetchedAt: Date.now() }));
+    const entry = { at: now, ttl: SKILL_CATALOG_TTL_MS, settled: false, result };
+    this.skillCatalogCache.set(key, entry);
+    result.then(
+      (catalog) => {
+        entry.settled = true;
+        entry.at = Date.now();
+        if (catalog.providers.some((p) => p.error || p.warning)) {
+          entry.ttl = SKILL_CATALOG_DEGRADED_TTL_MS;
+        }
+      },
+      // A failed read must not be served from the cache.
+      () => {
+        if (this.skillCatalogCache.get(key) === entry) this.skillCatalogCache.delete(key);
+      },
+    );
+    return result;
+  }
+
   getProjectArtifacts(
     projectId: string,
-    options: { claudeRoots?: string[] } = {},
+    options: { claudeRoots?: string[]; codexRoots?: string[] } = {},
   ): ProjectArtifacts | null {
     const registeredProject = this._projectManager.getProject(projectId);
     const resolvedId = registeredProject ? null : this.resolveProjectId(projectId);
@@ -8442,8 +8511,10 @@ export class InstanceManager extends EventEmitter {
     // User-level Claude skills come from the scoped login (the first root;
     // the default account's dir in the aggregate case) — none for an account
     // without a Claude login.
+    // Same for Codex when an account was asked for: its CODEX_HOME, or none.
     const skills = discoverSkills(directory || undefined, {
       claudeDir: claudeRoots.length ? claudeRoots[0] : null,
+      ...(options.codexRoots ? { codexDir: options.codexRoots[0] ?? null } : {}),
     });
 
     const resolvedProjectId =
@@ -12679,6 +12750,10 @@ export class InstanceManager extends EventEmitter {
                             ? record.source
                             : undefined,
                         invocationPrefix,
+                        pluginId:
+                          typeof record.pluginId === "string" && record.pluginId.trim()
+                            ? record.pluginId.trim()
+                            : undefined,
                       },
                     ];
                   })

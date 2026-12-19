@@ -374,22 +374,40 @@ export function registerProjectRoutes(app: Hono<AppEnv>, deps: HttpDeps): void {
 
   app.get("/api/project-artifacts/:name", (c) => {
     // `?accountId=` scopes plans/memory/skills to that account's own Claude
-    // login (the default account's included) or to nothing when it has no
-    // Claude login; absent = the aggregate read across every root.
+    // (and, for skills, Codex) login — the default account's included — or to
+    // nothing when it has none; absent = the aggregate/legacy read.
     const claudeRoots = resolveAccountLoginRoots(
       instanceManager,
       "claude",
       c.req.query("accountId"),
       deps.config.logger,
     );
-    const artifacts = instanceManager.getProjectArtifacts(
-      c.req.param("name"),
-      claudeRoots ? { claudeRoots } : undefined,
+    const codexRoots = resolveAccountLoginRoots(
+      instanceManager,
+      "codex",
+      c.req.query("accountId"),
+      deps.config.logger,
     );
+    const artifacts = instanceManager.getProjectArtifacts(c.req.param("name"), {
+      ...(claudeRoots ? { claudeRoots } : {}),
+      ...(codexRoots ? { codexRoots } : {}),
+    });
     if (!artifacts) {
       return c.json({ error: "Project not found" }, 404);
     }
     return c.json(artifacts);
+  });
+
+  // Skills & Plugins catalog: what each provider the account has a login for
+  // offers in this project. `?refresh=1` skips the one-minute cache.
+  app.get("/api/projects/:id/skill-catalog", async (c) => {
+    const result = instanceManager.getSkillCatalog(
+      c.req.param("id"),
+      c.req.query("accountId") || undefined,
+      { refresh: c.req.query("refresh") === "1" },
+    );
+    if (!result) return c.json({ error: "Project not found" }, 404);
+    return c.json(await result);
   });
 
   // Project-scoped file/dir search for @-mentions outside a running session

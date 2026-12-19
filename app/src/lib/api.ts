@@ -1,4 +1,5 @@
 import { videoContentType, MAX_VIDEO_UPLOAD } from "@shared/video-attachments";
+import type { SkillCatalogResponse } from "@shared/skill-catalog";
 import type {
   AccountStatus,
   CreateInstancePayload,
@@ -752,6 +753,21 @@ export async function fetchProjectArtifacts(
     `/api/project-artifacts/${encodeURIComponent(projectId)}${params ? `?${params}` : ""}`,
   );
   if (!res.ok) throw new ApiError("Failed to fetch project", res.status);
+  return res.json();
+}
+
+export async function fetchSkillCatalog(
+  projectId: string,
+  accountId?: string,
+  refresh = false,
+): Promise<SkillCatalogResponse> {
+  const params = withAccountId(new URLSearchParams(), accountId);
+  if (refresh) params.set("refresh", "1");
+  const query = params.toString();
+  const res = await fetch(
+    `/api/projects/${encodeURIComponent(projectId)}/skill-catalog${query ? `?${query}` : ""}`,
+  );
+  if (!res.ok) throw new ApiError("Failed to fetch skill catalog", res.status);
   return res.json();
 }
 

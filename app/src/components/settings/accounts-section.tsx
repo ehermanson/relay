@@ -76,6 +76,7 @@ function useAccountsInvalidation() {
     refetchDependents: () => {
       void queryClient.invalidateQueries({ queryKey: ["providers"] });
       void queryClient.invalidateQueries({ queryKey: ["projects"] });
+      void queryClient.invalidateQueries({ queryKey: ["skill-catalog"] });
       void router.invalidate();
     },
   };

@@ -73,6 +73,14 @@ import {
   readAntigravityAgentHistory,
   readAntigravityConversationMetadata,
 } from "#core/providers/antigravity-transcript.js";
+import { listClaudeSkillCatalog } from "#core/providers/claude-plugins.js";
+import {
+  catalogInvocation,
+  compareCatalogSkills,
+  type CatalogSkill,
+  type ProviderSkillCatalog,
+} from "#core/skill-catalog.js";
+import { discoverSkills } from "#core/skills.js";
 import {
   buildVersionAdvisory,
   compareSemver,
@@ -84,6 +92,7 @@ import {
   CodexAppServerSession,
   getCodexAccountIdentitySnapshot,
   probeCodexAccountIdentity,
+  fetchCodexSkillCatalog,
 } from "#core/providers/codex-app-server.js";
 import {
   findCodexTranscriptPath,
@@ -297,6 +306,17 @@ interface ProviderDriver {
     options: { force?: boolean },
   ): Promise<ProviderAccountIdentitySnapshot>;
   getAccountIdentitySnapshot?(configDir: string): ProviderAccountIdentitySnapshot;
+  /**
+   * The Skills & Plugins catalog for one project directory and login
+   * (`configDir` absent = the server's own). May spawn a short-lived
+   * provider process (never a chat session). Providers without it get the
+   * filesystem scan from `skills.ts`.
+   */
+  listSkillCatalog?(context: {
+    cwd: string;
+    configDir: string | undefined;
+    logger: CoreConfig["logger"];
+  }): Promise<ProviderSkillCatalog>;
 }
 
 /** The probed half of `AccountLoginStatus` — what a driver knows about one config dir. */
@@ -1026,6 +1046,9 @@ const PROVIDER_DRIVERS: Record<ProviderKind, ProviderDriver> = {
     probeAccountIdentity(configDir, logger, options) {
       return probeClaudeAccountIdentity(configDir, logger, options);
     },
+    listSkillCatalog({ cwd, configDir, logger }) {
+      return listClaudeSkillCatalog({ cwd, configDir, logger });
+    },
     getAccountIdentitySnapshot(configDir) {
       return getClaudeAccountIdentitySnapshot(configDir);
     },
@@ -1184,6 +1207,9 @@ const PROVIDER_DRIVERS: Record<ProviderKind, ProviderDriver> = {
     probeAccountIdentity(configDir, logger, options) {
       return probeCodexAccountIdentity(configDir, logger, options);
     },
+    listSkillCatalog({ cwd, configDir, logger }) {
+      return fetchCodexSkillCatalog({ cwd, codexHome: configDir, logger });
+    },
     getAccountIdentitySnapshot(configDir) {
       return getCodexAccountIdentitySnapshot(configDir);
     },
@@ -1285,6 +1311,48 @@ const PROVIDER_DRIVERS: Record<ProviderKind, ProviderDriver> = {
 
 export function getProviderDriver(provider: ProviderKind): ProviderDriver {
   return PROVIDER_DRIVERS[provider];
+}
+
+/**
+ * One provider's Skills & Plugins catalog for a project and login. Uses the
+ * driver's `listSkillCatalog` when it has one; otherwise, or when that query
+ * fails, the skill folders that provider reads (no plugins, no enabled state).
+ */
+export async function listProviderSkillCatalog(
+  provider: ProviderKind,
+  context: { cwd: string; configDir: string | undefined; logger: CoreConfig["logger"] },
+): Promise<ProviderSkillCatalog> {
+  const driver = getProviderDriver(provider);
+  let error: string | undefined;
+  if (driver.listSkillCatalog) {
+    try {
+      return await driver.listSkillCatalog(context);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      context.logger.warn(`[ProviderRegistry] ${provider} skill catalog failed: ${message}`);
+      error = `Couldn't ask ${getProviderDisplayName(provider)} for its skills; showing skill folders only.`;
+    }
+  }
+  const prefix = getProviderCapabilities(provider).skillCatalog?.invocationPrefix;
+  // Only this provider's login dir is scanned; the others are switched off.
+  const skills = discoverSkills(context.cwd, {
+    claudeDir: provider === "claude" ? (context.configDir ?? undefined) : null,
+    codexDir: provider === "codex" ? (context.configDir ?? undefined) : null,
+    providers: [provider],
+  })
+    .map(
+      (skill): CatalogSkill => ({
+        provider,
+        kind: "skill",
+        name: skill.name,
+        ...(skill.description ? { description: skill.description } : {}),
+        scope: skill.source,
+        path: skill.path,
+        ...(prefix ? { invocation: catalogInvocation(prefix, skill.name) } : {}),
+      }),
+    )
+    .sort(compareCatalogSkills);
+  return { provider, source: "filesystem", ...(error ? { error } : {}), skills, plugins: [] };
 }
 
 export function isProviderAvailable(

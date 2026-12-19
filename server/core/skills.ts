@@ -14,6 +14,7 @@ import { homedir } from "os";
 import type { ProviderKind, SkillInfo } from "#core/types.js";
 import { resolveAntigravityHomeDir } from "#core/providers/antigravity-cli.js";
 import { resolveClaudeConfigDir } from "#core/providers/claude-cli.js";
+import { resolveCodexHomeDir } from "#core/providers/codex-cli.js";
 
 const SKILL_FILENAME = "SKILL.md";
 const FRONTMATTER_FENCE = "---";
@@ -153,6 +154,45 @@ function scanDirectory(
 }
 
 /**
+ * Skills (`<dir>/<name>/SKILL.md`) and Markdown commands (`<dir>/<name>.md`)
+ * in one folder, with frontmatter name and description. Used for the skills
+ * and commands a plugin ships.
+ */
+export function readSkillFolder(
+  dirPath: string,
+): Array<{ name: string; description: string; path: string }> {
+  return scanDirectory(dirPath, "user", []).map(({ name, description, path }) => ({
+    name,
+    description,
+    path,
+  }));
+}
+
+export function readCommandFolder(
+  dirPath: string,
+): Array<{ name: string; description: string; path: string }> {
+  try {
+    if (!existsSync(dirPath)) return [];
+    return readdirSync(dirPath, { withFileTypes: true }).flatMap((entry) => {
+      if (!entry.isFile() || !entry.name.endsWith(".md") || entry.name.startsWith(".")) return [];
+      const path = join(dirPath, entry.name);
+      try {
+        const fd = openSync(path, "r");
+        const buf = Buffer.alloc(MAX_FRONTMATTER_BYTES);
+        const bytesRead = readSync(fd, buf, 0, MAX_FRONTMATTER_BYTES, 0);
+        closeSync(fd);
+        const { description } = parseFrontmatter(buf.toString("utf-8", 0, bytesRead));
+        return [{ name: entry.name.slice(0, -3), description: description ?? "", path }];
+      } catch {
+        return [];
+      }
+    });
+  } catch {
+    return [];
+  }
+}
+
+/**
  * Discover all installed skills across project, user, and system scopes.
  *
  * Each scan directory is tagged with the providers that scan it at runtime:
@@ -170,18 +210,32 @@ function scanDirectory(
  */
 export function discoverSkills(
   projectDir?: string,
-  options: { claudeDir?: string | null } = {},
+  options: {
+    claudeDir?: string | null;
+    codexDir?: string | null;
+    /** Only folders these providers read; others never shadow their skills. */
+    providers?: readonly ProviderKind[];
+  } = {},
 ): SkillInfo[] {
   const home = homedir();
   // User-level Claude skills live in the config dir, which may not be ~/.claude;
   // `null` means the caller's account has no Claude login, so none apply.
   const claudeDir =
     options.claudeDir === null ? null : (options.claudeDir ?? resolveClaudeConfigDir());
+  // Same for Codex: the account's CODEX_HOME, `null` = no Codex login.
+  const codexDir = options.codexDir === null ? null : (options.codexDir ?? resolveCodexHomeDir());
   const seen = new Map<string, RawSkill>();
 
   // Add skills, merging providers when the same name appears in multiple directories.
   // The first occurrence wins for path/source (higher priority scanned first).
-  const addSkills = (skills: RawSkill[]) => {
+  const wanted = options.providers;
+  const addSkills = (scanned: RawSkill[]) => {
+    const skills = wanted
+      ? scanned.flatMap((skill) => {
+          const providers = skill.providers.filter((p) => wanted.includes(p));
+          return providers.length ? [{ ...skill, providers }] : [];
+        })
+      : scanned;
     for (const skill of skills) {
       const existing = seen.get(skill.name);
       if (existing) {
@@ -216,7 +270,7 @@ export function discoverSkills(
   if (claudeDir) addSkills(scanDirectory(join(claudeDir, "skills"), "user", ["claude"]));
 
   // 3. User-level Codex skills (includes .system/ as "system" source)
-  addSkills(scanDirectory(join(home, ".codex", "skills"), "user", ["codex"]));
+  if (codexDir) addSkills(scanDirectory(join(codexDir, "skills"), "user", ["codex"]));
 
   // 4. Agents-level (shared — scanned by codex and other non-Claude providers)
   addSkills(scanDirectory(join(home, ".agents", "skills"), "user", ["codex"]));

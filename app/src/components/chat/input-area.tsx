@@ -125,7 +125,7 @@ function buildLegacyProviderSkill(skill: {
     description: skill.description,
     path: skill.path,
     source: skill.source,
-    // No invocationPrefix — let the skill appear in both / and $ menus
+    // No invocationPrefix here; the provider's own is applied below.
     enabled: true,
   };
 }
@@ -301,6 +301,14 @@ export function InputArea({
   const { showModelMenu, setShowModelMenu, availableProviderModels, capabilities, defaultModel } =
     useProviderModels(displayedProvider);
   const { providers: availableProviders } = useAvailableProviders();
+  // Folder-discovered skills carry no prefix of their own; give them the one
+  // this provider invokes skills with, so a Codex skill isn't inserted as `/name`.
+  const skillInvocationPrefix = capabilities?.skillCatalog?.invocationPrefix;
+  const providerSkillsWithPrefix = skillInvocationPrefix
+    ? providerSkills.map((skill) =>
+        skill.invocationPrefix ? skill : { ...skill, invocationPrefix: skillInvocationPrefix },
+      )
+    : providerSkills;
   const providerModelsByProvider = useProviderModelsMap(
     availableProviders.map((entry) => entry.provider),
     { enabled: showModelMenu },
@@ -689,7 +697,7 @@ export function InputArea({
     instanceId,
     isMobile,
     slashCommands: dedupedSlashCommands,
-    skills: providerSkills,
+    skills: providerSkillsWithPrefix,
     tasks: scopedTasks ?? null,
     draftText: isInSpecialMode ? "" : draftText,
     composerSelectionOffset: isInSpecialMode ? 0 : composerSelectionOffset,
