@@ -54,6 +54,12 @@
 - **Never add `result.modelUsage` tokens.** It is a running total for the whole `query()` (plus subagents and background calls); it only feeds `thinkingTokens` (as growth since the previous result) and `costBasis`.
 - Totals are per process, so a resume passes the chat's totals as `initialStats` (`createProviderSession`); Codex reports whole-thread totals and ignores it. Stored rows from older counting are recomputed once per project via `stats_recounts` + `CLAUDE_USAGE_COUNT_VERSION` (`backfillProjectTranscriptStats`), deferred while a Claude chat in the project is running.
 
+## Claude Stream Shapes
+
+- Relay drives the system Claude Code CLI, so new wire shapes arrive whatever SDK versions are pinned. Live (`claude-sdk.ts`) and replay (`InstanceManager.convertAssistantEntry`) skip unknown content block, delta and stream event types and end the turn normally on unknown `stop_reason`s. Never throw on, or exhaustively switch over, these values.
+- `model_context_window_exceeded` is the one stop reason with a notice: an `informational` warning (`claude-stop-reason.ts`) from `handleResult` live, and once per `message.id` on replay (each per-block record repeats `stop_reason`; watchers keep the seen ids in `WatchState.claudeStopNoticeIds`).
+- Text streamed before a `tool_use` is flushed at that block's `content_block_start`, not at `message_stop`. Claude Code can start, and even finish, the tool before the message ends, and its text must still come first.
+
 ## Plan Review Abstraction
 
 - Provider-specific plan output should normalize onto Relay's shared `ExitPlanMode` / `pendingPlan` / `planContent` flow instead of inventing a separate UI path

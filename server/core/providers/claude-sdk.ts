@@ -84,6 +84,7 @@ import {
 import { isPathWithinWorkspace } from "#core/workspace-paths.js";
 import { MessageUsageTracker } from "#core/message-usage.js";
 import { extFromPath } from "#core/paths.js";
+import { claudeStopReasonNotice } from "#core/providers/claude-stop-reason.js";
 import { createPatch } from "diff";
 
 function countPatchLines(diff: string): { additions: number; deletions: number } {
@@ -2570,7 +2571,13 @@ class ClaudeSdkSessionImpl extends EventEmitter implements ClaudeSdkSession {
           state.textOrder.push(index);
         }
       } else if (block?.type === "tool_use") {
-        state.hasToolUse = true;
+        // Flush the text streamed so far before the tool's activity: the tool
+        // can start (and even finish) before this message's message_stop, and
+        // its text must still read before it. Later text in the same message
+        // starts a fresh accumulator; `hasStreamedText` keeps the assistant
+        // frame fallback from emitting the flushed text again.
+        this.flushPendingStreamText(agentKey);
+        this.ensurePendingStreamMessage(agentKey).hasToolUse = true;
       } else if (block?.type === "thinking") {
         state.hasThinking = true;
       }
@@ -2728,6 +2735,16 @@ class ClaudeSdkSessionImpl extends EventEmitter implements ClaudeSdkSession {
       this.logger.warn(
         `[SdkSession] Turn ended mid-tool-loop but auto-continue blocked (stop_reason=${stopReason}, count=${this._autoContinueCount}/${MAX_AUTO_CONTINUES}, stopped=${this._stopped})`,
       );
+    }
+    // A turn cut off by a full context window must not look like a normal
+    // finish. Unknown stop reasons (e.g. future ones) end the turn quietly.
+    const notice = claudeStopReasonNotice(stopReason);
+    if (notice) {
+      this.emit("systemEvent", {
+        type: "system_event",
+        event: "informational",
+        payload: { content: notice, level: "warning" },
+      } satisfies SystemEventMessage);
     }
     this.finishTurn();
   }

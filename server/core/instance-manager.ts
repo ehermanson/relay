@@ -76,6 +76,7 @@ import {
   readToolResultResourceLinks,
 } from "#core/providers/claude-sdk.js";
 import type { ClaudeSdkSession } from "#core/providers/claude-sdk.js";
+import { claudeStopReasonNotice } from "#core/providers/claude-stop-reason.js";
 import {
   convertCodexTranscriptEntry,
   extractCodexConversationMessage,
@@ -411,6 +412,8 @@ interface WatchState {
   codexMappingsSeeded?: boolean;
   /** Antigravity replay state (pending tool calls, subagents) across watched steps. */
   antigravityCtx?: AntigravityReplayContext;
+  /** Claude message ids whose stop-reason notice was already shown (one per message). */
+  claudeStopNoticeIds?: Set<string>;
   stats: SessionStats;
 }
 
@@ -9553,6 +9556,7 @@ export class InstanceManager extends EventEmitter {
       cwd?: string;
       transcriptPath: string;
       agents: Map<string, AgentInfo>;
+      stopNoticeIds: Set<string>;
     } = {
       pendingTools: new Map<string, string>(),
       pendingAskInputs: new Map<string, string[]>(),
@@ -9562,6 +9566,7 @@ export class InstanceManager extends EventEmitter {
       stats: { ...zeroStats },
       transcriptPath: filePath,
       agents: new Map<string, AgentInfo>(),
+      stopNoticeIds: new Set<string>(),
     };
     let reader: TranscriptReader | undefined;
     try {
@@ -9882,6 +9887,7 @@ export class InstanceManager extends EventEmitter {
       message?: {
         role?: string;
         model?: string;
+        stop_reason?: string | null;
         usage?: {
           input_tokens?: number;
           output_tokens?: number;
@@ -9913,6 +9919,8 @@ export class InstanceManager extends EventEmitter {
       transcriptPath?: string;
       /** Agents seen so far (lookup-only): resolves task ids back to Relay keys. */
       agents?: ReadonlyMap<string, AgentInfo>;
+      /** Message ids whose stop-reason notice was already shown. */
+      stopNoticeIds?: Set<string>;
     },
   ): HistoryEntry[] {
     const rawTimestamp = entry.timestamp ? new Date(entry.timestamp).getTime() : Date.now();
@@ -10272,6 +10280,8 @@ export class InstanceManager extends EventEmitter {
       id?: string;
       /** ISO-8601 model-completion time from SDKAssistantMessage.timestamp */
       timestamp?: string;
+      /** Repeated on every per-block record of the message. */
+      stop_reason?: string | null;
       usage?: {
         input_tokens?: number;
         output_tokens?: number;
@@ -10301,6 +10311,8 @@ export class InstanceManager extends EventEmitter {
       files?: Map<string, FileChange>;
       stats?: SessionStats;
       cwd?: string;
+      /** Message ids whose stop-reason notice was already replayed. */
+      stopNoticeIds?: Set<string>;
     },
     aborted?: boolean,
   ): HistoryEntry[] {
@@ -10353,6 +10365,24 @@ export class InstanceManager extends EventEmitter {
           timestamp,
           message: { type: "output", text: remaining, isWaiting: false } as OutputMessage,
         });
+      }
+
+      // Same notice the live session shows (handleResult). Every per-block
+      // record repeats stop_reason, so show it once per message.
+      const notice = claudeStopReasonNotice(message.stop_reason);
+      if (notice) {
+        const seen = ctx?.stopNoticeIds;
+        if (!message.id || !seen?.has(message.id)) {
+          if (message.id) seen?.add(message.id);
+          results.push({
+            timestamp,
+            message: {
+              type: "system_event",
+              event: "informational",
+              payload: { content: notice, level: "warning" },
+            } as SystemEventMessage,
+          });
+        }
       }
 
       // Mark end of assistant turn; carry aborted flag when the turn was interrupted
@@ -10954,6 +10984,7 @@ export class InstanceManager extends EventEmitter {
               stats: instance.watchState.stats,
               cwd: instance.actualCwd || instance.info.workingDirectory,
               agents: instance.agents,
+              stopNoticeIds: (instance.watchState.claudeStopNoticeIds ??= new Set()),
             });
     if (statsChanged(prevStats, instance.watchState.stats)) {
       instance.info.stats = { ...instance.watchState.stats };

@@ -195,6 +195,66 @@ describe("JSONL Parsing", () => {
     });
   });
 
+  describe("newer Claude message shapes", () => {
+    const assistantRecord = (id, block, stopReason) => ({
+      type: "assistant",
+      timestamp: "2026-12-18T12:00:00.000Z",
+      message: { id, model: "claude-opus-5-5", stop_reason: stopReason, content: [block] },
+    });
+    const newCtx = () => ({
+      pendingTools: new Map(),
+      pendingTaskCreates: new Map(),
+      tasks: new Map(),
+      files: new Map(),
+      stats: { inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0 },
+      stopNoticeIds: new Set(),
+    });
+    const notices = (history) =>
+      history.filter(
+        (e) => e.message.type === "system_event" && e.message.event === "informational",
+      );
+
+    it("replays a context-window stop as one warning per message", () => {
+      const ctx = newCtx();
+      // Claude Code writes one record per block, each repeating stop_reason.
+      const history = [
+        assistantRecord(
+          "msg_1",
+          { type: "thinking", thinking: "hmm" },
+          "model_context_window_exceeded",
+        ),
+        assistantRecord(
+          "msg_1",
+          { type: "text", text: "Partial" },
+          "model_context_window_exceeded",
+        ),
+      ].flatMap((entry) => manager.convertJsonlEntry(entry, ctx));
+
+      const found = notices(history);
+      assert.equal(found.length, 1);
+      assert.equal(found[0].message.payload.level, "warning");
+      assert.match(found[0].message.payload.content, /context window is full/);
+    });
+
+    it("replays unknown blocks and stop reasons without notices or errors", () => {
+      const ctx = newCtx();
+      const history = [
+        assistantRecord("msg_2", { type: "tool_addition", tools: [{ name: "Foo" }] }, "idle"),
+        assistantRecord("msg_2", { type: "thinking", thinking: "Between tools." }, "idle"),
+        assistantRecord("msg_2", { type: "text", text: "Done." }, "idle"),
+      ].flatMap((entry) => manager.convertJsonlEntry(entry, ctx));
+
+      assert.equal(notices(history).length, 0);
+      const thinking = history.filter((e) => e.message.activity === "thinking");
+      assert.equal(thinking.length, 1);
+      const texts = history.filter((e) => e.message.type === "output" && e.message.text);
+      assert.deepEqual(
+        texts.map((e) => e.message.text),
+        ["Done."],
+      );
+    });
+  });
+
   describe("missing timestamp handling", () => {
     it("fixture entries have no timestamp fields", () => {
       const jsonlPath = join(fixturesDir, "no-timestamp-session.jsonl");
